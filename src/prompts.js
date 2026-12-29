@@ -63,7 +63,9 @@ export function describeWorld(world, options = {}) {
   if (arr(world.characters).length) {
     lines.push('【已有角色】（引用时使用下列姓名）')
     for (const c of world.characters) {
-      lines.push(`- ${c.name}${c.alias ? `（${c.alias}）` : ''}｜${c.title || '无头衔'}｜${c.faction || '无势力'}｜${c.alignment || ''}｜初始所在：${regionName(world, c.regionId) || '未归属'}｜出生年：${c.birth ?? '未设定'}｜初始状态：${LIFE_STATUS[c.lifeStatus] || '在世'}`)
+      // An alias may reveal identity. Keep user-provided prose and instructions verbatim,
+      // without automatically appending a name-to-alias dictionary.
+      lines.push(`- ${c.name}｜${c.title || '无头衔'}｜${c.faction || '无势力'}｜${c.alignment || ''}｜初始所在：${regionName(world, c.regionId) || '未归属'}｜出生年：${c.birth ?? '未设定'}｜初始状态：${LIFE_STATUS[c.lifeStatus] || '在世'}`)
     }
   } else lines.push('【已有角色】（尚无角色，状态变化中不要写角色）')
   if (arr(world.series).length && options.includeStories !== false) {
@@ -285,10 +287,18 @@ export function parseJsonLoose(raw) {
 
 function normalizeName(name) { return str(name).trim().toLowerCase().replace(/\s+/g, '') }
 export function makeNameResolver(world) {
+  // Keep collisions unresolved even if a later object repeats a previous name.
+  function index(map, name, id) {
+    const key = normalizeName(name)
+    if (!key || !id) return
+    map.set(key, map.has(key) && map.get(key) !== id ? null : id)
+  }
   const chars = new Map()
-  for (const c of arr(world.characters)) for (const n of [c.name, c.alias]) if (n) chars.set(normalizeName(n), c.id)
+  for (const c of arr(world.characters)) {
+    for (const n of [c.name, c.alias, ...arr(c.aliases)]) index(chars, n, c.id)
+  }
   const regions = new Map()
-  for (const r of arr(world.regions)) if (r.name) regions.set(normalizeName(r.name), r.id)
+  for (const r of arr(world.regions)) index(regions, r.name, r.id)
   return {
     char(name) { return chars.get(normalizeName(name)) || null },
     region(name) { return regions.get(normalizeName(name)) || null },
@@ -583,7 +593,7 @@ export function buildChapterReviewPrompt(world, chapter, options = {}) {
   const charsText = arr(chapter.characterIds).map((id) => {
     const c = arr(world.characters).find((x) => x.id === id); if (!c) return ''
     const st = state?.characters?.[id]
-    return `- ${c.name}${c.alias ? `（${c.alias}）` : ''}：${c.title || ''}${c.faction ? ` / ${c.faction}` : ''}${st ? `；在锚点状态：${LIFE_STATUS[st.lifeStatus] || st.lifeStatus}，${st.born ? `${st.age} 岁` : '尚未出生'}，位于 ${regionName(world, st.regionId) || '未知'}` : `；初始所在 ${regionName(world, c.regionId) || '未归属'}`}`
+    return `- ${c.name}：${c.title || ''}${c.faction ? ` / ${c.faction}` : ''}${st ? `；在锚点状态：${LIFE_STATUS[st.lifeStatus] || st.lifeStatus}，${st.born ? `${st.age} 岁` : '尚未出生'}，位于 ${regionName(world, st.regionId) || '未知'}` : `；初始所在 ${regionName(world, c.regionId) || '未归属'}`}`
   }).filter(Boolean).join('\n')
   const linkedConflicts = arr(world.inspirations).filter((i) => arr(chapter.linkedInspirationIds).includes(i.id)).map((i) => {
     const a = analyzeWorld(world).conflicts.filter((c) => !c.resolved && !c.ignored && (c.aId === i.id || c.bId === i.id))

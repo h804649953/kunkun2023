@@ -69,7 +69,7 @@ export function createDefaultChapter() {
     id: '', seriesId: '', order: 0, title: '', content: '', summary: '', povCharacterId: null,
     regionId: null, layerId: '', linkedInspirationIds: [], characterIds: [],
     time: { label: '', from: null, to: null, reliability: 'approx', note: '' },
-    worldAt: null, continuityNotes: [], brief: '', observations: [], lastReview: null, icon: '', createdAt: '', updatedAt: '',
+    worldAt: null, continuityNotes: [], mentions: [], brief: '', observations: [], lastReview: null, icon: '', createdAt: '', updatedAt: '',
   }
 }
 

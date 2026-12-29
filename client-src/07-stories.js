@@ -9,6 +9,7 @@ function draftFromChapter(ch) {
     reliability: (ch.time && ch.time.reliability) || 'approx', timeNote: (ch.time && ch.time.note) || '',
     worldAt: ch.worldAt !== null && ch.worldAt !== undefined ? ch.worldAt : '',
     linked: [...(ch.linkedInspirationIds || [])], characters: [...(ch.characterIds || [])], brief: ch.brief || '',
+    mentions: ch.mentions || [],
     joinId: ch.joinId || '', threads: ch.threads || '', knowledge: ch.knowledge || '',
   }
 }
@@ -42,7 +43,14 @@ function StoryWorkshopPage() {
   const [chDraft, setChDraft] = useState(() => (selectedChapter ? draftFromChapter(selectedChapter) : null))
   const chapterBaseline = useRef(selectedChapter)
   const resetChapterDraft = (ch) => { chapterBaseline.current = ch; setChDraft(ch ? draftFromChapter(ch) : null) }
-  const setDraft = (patch) => setChDraft((d) => ({ ...d, ...patch }))
+  const setDraft = (patch) => setChDraft((d) => {
+    if (!d) return d
+    const next={...d,...patch}
+    if (patch.content!==undefined && patch.content!==d.content && d.mentions.length && !patch.mentions) {
+      next.mentions=loomMentionRebase(d.mentions,d.content,patch.content)
+    }
+    return next
+  })
   const sameChapter = chapterBaseline.current && chapterBaseline.current.id === selectedChapter?.id
   const chDirty = !!(sameChapter && chDraft) && JSON.stringify(chDraft) !== JSON.stringify(draftFromChapter(chapterBaseline.current))
   const ink = useWritingDesk(app, selectedChapter, chDraft, setDraft, chapterBaseline, resetChapterDraft, chDirty)
@@ -65,6 +73,9 @@ function StoryWorkshopPage() {
   const selectedSide=useRef(ink.side)
   const paper=useRef()
   const co=()=>{ink.openAssistant();Drawer(true);Nav(narrow?false:navOverride)}
+  const binding=useLoomMentions({app,ink,paper,chapter:selectedChapter,d:chDraft,setDraft,
+    enabled:subTab==='chapters'&&!ink.working&&sameChapter&&!saving&&!ink.busy,
+    composing:writingIME,co,hideDrawer:()=>Drawer(false)})
   React.useLayoutEffect(()=>{
     if(!selectedChapterId||!paper.current)return
     memory.lastChapter=selectedChapterId
@@ -170,21 +181,43 @@ function StoryWorkshopPage() {
     const chs = world.chapters.filter((c) => c.seriesId === id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     guardAction(() => { if (chs[0]) openChapterNow(chs[0].id); else openSeriesNow(id) })
   }
-  const saveCurrent = async (reference) => {
+  // References are a partial update. Never publish draft prose or pending bindings here.
+  const saveReferences = async (reference) => {
+    if (!selectedChapter || !chDraft || savingRef.current || ink.busy || ink.working) return false
+    savingRef.current=true;setSaving(true)
+    const patch={linked:reference.linked}
+    const item={id:selectedChapter.id,expected:chapterBaseline.current.updatedAt??null,linkedInspirationIds:reference.linked}
+    if(reference.characters) item.characterIds=patch.characters=reference.characters
+    if(reference.regionId!==undefined) {
+      patch.regionId=reference.regionId||''
+      item.regionId=patch.regionId||null
+      item.layerId=patch.layerId=world.regions.find(r=>r.id===item.regionId)?.layerId||''
+    }
+    try {
+      const res=await api('chapter.save',{worldId:world.id,item})
+      if (!res?.item) throw Error('保存未确认，请重试。')
+      if(chapterBaseline.current?.id!==item.id)return false
+      chapterBaseline.current=res.item
+      setDraft(patch);applyResult(res);toast('已保存引用，正文及提及未提交。','success')
+      return true
+    } catch(err){await ink.handleSaveError(err);return false}
+    finally{savingRef.current=false;setSaving(false)}
+  }
+  const saveCurrent = async () => {
     if (!selectedChapter || !chDraft || savingRef.current || ink.busy) return false
     if (ink.working) return !!(await ink.savePaper())
     if (!chDraft.seriesId) { toast('章节必须属于一个系列。', 'error'); return false }
     savingRef.current = true; setSaving(true)
     try {
       const payload = {
-        id: selectedChapter.id, expected: chapterBaseline.current?.updatedAt ?? selectedChapter.updatedAt, seriesId: chDraft.seriesId, order: Number(chDraft.order) || 0, title: chDraft.title.trim() || `第 ${(Number(chDraft.order) || 0) + 1} 章`,
+        id: selectedChapter.id, expected: chapterBaseline.current?.updatedAt ?? selectedChapter.updatedAt ?? null, seriesId: chDraft.seriesId, order: Number(chDraft.order) || 0, title: chDraft.title.trim() || `第 ${(Number(chDraft.order) || 0) + 1} 章`,
         summary: chDraft.summary, content: chDraft.content, povCharacterId: chDraft.povCharacterId || null, regionId: chDraft.regionId || null, layerId: chDraft.layerId || '',
         linkedInspirationIds: chDraft.linked, characterIds: chDraft.characters,
+        mentions: chDraft.mentions,
         time: { label: chDraft.timeLabel, from: parseNumField(chDraft.timeFrom), to: parseNumField(chDraft.timeTo), reliability: chDraft.reliability, note: chDraft.timeNote },
         worldAt: parseNumField(chDraft.worldAt),
         brief: chDraft.brief || '', joinId: chDraft.joinId, threads: chDraft.threads, knowledge: chDraft.knowledge,
       }
-      if(Array.isArray(reference?.linked)){payload.linkedInspirationIds=reference.linked;if(reference.characters)payload.characterIds=reference.characters;if(reference.regionId!==undefined){payload.regionId=reference.regionId||null;payload.layerId=world.regions.find(r=>r.id===reference.regionId)?.layerId||''}}
       const res = await api('chapter.save', { worldId: world.id, item: payload })
       if (!res?.item) throw Error('服务器未确认保存，局部输入未清除。')
       resetChapterDraft(res.item)
@@ -219,9 +252,9 @@ function StoryWorkshopPage() {
     } catch (err) { toast(err.message, 'error') } finally { setBriefBusy(false) }
   }
 
-  const chapterEvents = selectedChapter ? world.events.filter((e) => e.chapterId === selectedChapter.id).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)) : []
-  const chapterEventBuckets = eventBucketsOf(chapterEvents)
-  const allEventBuckets = eventBucketsOf(world.events || [])
+  const chapterEvents = useMemo(()=>selectedChapter ? world.events.filter((e) => e.chapterId === selectedChapter.id).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)) : [],[selectedChapter, world.events])
+  const chapterEventBuckets = useMemo(()=>eventBucketsOf(chapterEvents),[chapterEvents])
+  const allEventBuckets = useMemo(()=>eventBucketsOf(world.events || []),[world.events])
   const reorderEventGroup = async (ids) => {
     try {
       const res = await api('event.reorder', { worldId: world.id, ids })
@@ -262,7 +295,7 @@ function StoryWorkshopPage() {
           (e.effects || []).length ? h('span', { className: 'wl-badge' }, `${e.effects.length} 项变化`) : null)
       )
     })))
-  const seriesTimelineInfo = (selectedSeries && selectedChapter) ? seriesTimeline(world, selectedSeries.id) : null
+  const seriesTimelineInfo = useMemo(()=>(selectedSeries && selectedChapter) ? seriesTimeline(world, selectedSeries.id) : null,[world,selectedSeries,selectedChapter])
   const fuzzPreview = (() => {
     if (!selectedSeries || !chDraft) return null
     const tl = seriesTimeline(world, selectedSeries.id)
@@ -285,35 +318,38 @@ function StoryWorkshopPage() {
   })()
 
   /* ------------------------------ left navigator ------------------------------ */
-  const navSeriesNodes = seriesList.map((s) => {
+  // Memoized controls must consult the current draft before leaving.
+  const requestActionRef=useRef(null)
+  requestActionRef.current={requestChapter,requestSeries,requestCreateChapter}
+  const navSeriesNodes = useMemo(()=>seriesList.map((s) => {
     const chs = world.chapters.filter((c) => c.seriesId === s.id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     const collapsed = collapsedSeries.has(s.id)
     const activeSeries = selectedSeriesId === s.id
     const tl = seriesTimeline(world, s.id)
     const pov = charOf(world, s.povCharacterId)
     const chapterButtons = chs.map((ch) => h('button', {
-      key: ch.id, type: 'button', className: cls('wl-nav-chapter', selectedChapterId === ch.id && 'is-active'), onClick: () => requestChapter(ch.id), title: ch.summary || ch.title,
+      key: ch.id, type: 'button', className: cls('wl-nav-chapter', selectedChapterId === ch.id && 'is-active'), onClick: () => requestActionRef.current.requestChapter(ch.id), title: ch.summary || ch.title,
     },
       h('span', { className: 'wl-nav-chapter-order' }, String((Number(ch.order) || 0) + 1).padStart(2, '0')),
       h('span', { className: 'wl-nav-chapter-copy' },
         h('span', { className: 'wl-nav-chapter-title' }, ch.timelineReview?.length?'● 待复核 · ':'', ch.title || '未命名章节'),
         h('span', { className: 'wl-nav-chapter-sub' }, `${ch.time && ch.time.label ? excerpt(ch.time.label, 14) : '时间未定'}${ch.content ? ` · ${wordCount(ch.content)} 字` : ' · 无正文'}`))))
     const chapterArea = collapsed ? null : (chs.length === 0
-      ? h('div', { className: 'wl-nav-chapters-empty' }, '还没有章节。', h('button', { type: 'button', className: 'wl-linkbtn', onClick: () => requestCreateChapter(s.id) }, '写第一章'))
+      ? h('div', { className: 'wl-nav-chapters-empty' }, '还没有章节。', h('button', { type: 'button', className: 'wl-linkbtn', onClick: () => requestActionRef.current.requestCreateChapter(s.id) }, '写第一章'))
       : h('div', { className: 'wl-nav-chapters' }, chapterButtons))
     return h('div', { key: s.id, className: cls('wl-nav-series', activeSeries && 'is-active') },
       h('div', { className: 'wl-nav-series-head' },
-        h('button', { type: 'button', className: 'wl-tree-caret', title: collapsed ? '展开章节' : '折叠章节', onClick: () => setCollapsedSeries((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }), 'aria-expanded': !collapsed }, h(Icon, { name: collapsed ? 'chevronRight' : 'chevronDown', size: 12 })),
-        h('button', { type: 'button', className: 'wl-nav-series-main', onClick: () => requestSeries(s.id) },
+        h('button', { type: 'button', className: 'wl-tree-caret', 'aria-label': collapsed ? '展开章节' : '折叠章节', title: collapsed ? '展开章节' : '折叠章节', onClick: () => setCollapsedSeries((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }), 'aria-expanded': !collapsed }, collapsed?'展开':'收起'),
+        h('button', { type: 'button', className: 'wl-nav-series-main', onClick: () => requestActionRef.current.requestSeries(s.id) },
           h('span', { className: 'wl-series-dot', style: { background: s.color || '#3b6ea5' } }),
           h('span', { className: 'wl-nav-series-name' }, s.title),
           s.affectsWorld ? h('span', { className: 'wl-side-flag', title: '影响世界：同时属于故事世界' }, '世') : null),
         h('span', { className: 'wl-nav-series-count' }, `${chs.length} 章`),
         h('button', { type: 'button', className: 'wl-row-act', title: '编辑系列设置', onClick: () => openModal('series', { item: s }) }, h(Icon, { name: 'edit', size: 12 })),
-        h('button', { type: 'button', className: 'wl-row-act', title: '在本系列新建章节', onClick: () => requestCreateChapter(s.id) }, h(Icon, { name: 'plus', size: 13 }))),
+        h('button', { type: 'button', className: 'wl-row-act', title: '在本系列新建章节', onClick: () => requestActionRef.current.requestCreateChapter(s.id) }, h(Icon, { name: 'plus', size: 13 }))),
       h('div', { className: 'wl-nav-series-meta' }, h(SeriesBadge, { series: s }), pov ? h('span', { className: 'wl-tiny wl-dim' }, `主 POV · ${pov.name}`) : null, tl && tl.fuzzyCount ? h('span', { className: 'wl-tiny wl-dim' }, `${tl.fuzzyCount} 章模糊顺延`) : null),
       chapterArea)
-  })
+  }),[seriesList,world,collapsedSeries,selectedSeriesId,selectedChapterId,requestActionRef])
   const chapterPeople = selectedChapter ? Array.from(new Set([selectedChapter.povCharacterId,...(selectedChapter.characterIds || [])])).filter(Boolean).map(id=>charOf(world,id)).filter(Boolean) : []
   const chapterRegion = selectedChapter?.regionId ? regionOf(world, selectedChapter.regionId) : null
   const chapterInspirations = (selectedChapter?.linkedInspirationIds || []).map(id=>inspOf(world,id)).filter(Boolean)
@@ -354,6 +390,7 @@ function StoryWorkshopPage() {
           h('span',{className:'ink-grow'}),ink.toolbar,h(Btn,{size:'sm',onClick:()=>Settings(true)},'排版')),
         h('div',{className:'ink-manuscript-mode','aria-label':'正文与草稿切换'},
           ink.modeTools,
+          h('button',{type:'button',className:'ink-button',disabled:!selection,onMouseDown:e=>e.preventDefault(),onClick:co},'选段共创'),
           h('button',{type:'button',className:'ink-button ink-primary',onClick:saveCurrent,disabled:saving||ink.busy||!editDirty,title:'Ctrl/⌘ + Enter'},(saving||ink.busy)?'保存中…':ink.working?'保存草稿':'保存正文')),
         changes.length>0&&h('details',{className:'loom-tl-review',style:{background:'#fff4dc',color:'#684116',padding:'6px 12px',fontSize:13,maxHeight:'32%',overflow:'auto',flexShrink:0}},
           h('summary',{style:{cursor:'pointer'}},'时间线有变动 · 正文待复核（'+changes.length+'）'),
@@ -361,15 +398,16 @@ function StoryWorkshopPage() {
           h('div',null,'正文未自动修改。可手动修订，或先选中正文，再交给共创助手。'),
           h(Btn,{size:'sm',disabled:ink.working,onMouseDown:e=>e.preventDefault(),onClick:promptTimeline},'带入选段改写'),
           h(Btn,{size:'sm',disabled:editDirty||saving||ink.busy,onClick:acknowledge},'已核对')),
+        binding.overlay,
         h('div',{className:'ink-paper-scroll',ref:paper},
-          selection&&h('button',{className:'loom-selection',onMouseDown:e=>e.preventDefault(),onClick:co},'选段共创'),
           ink.diff,
           h('div',{className:'ink-paper-kicker'},[selectedSeries?.title,chapterTimeText].filter(Boolean).join('　·　')),
           h('input',{className:'wl-ch-title-input',readOnly:ink.working,value:chDraft.title,placeholder:'章节标题','aria-label':'章节标题',onChange:e=>setDraft({title:e.target.value})}),
           h('textarea',{ref:ink.field,onSelect:e=>Selection(e.target.selectionEnd>e.target.selectionStart),style:{fontSize:ink.font,lineHeight:format.line},className:'wl-ch-content',value:ink.text,placeholder:'从第一句开始写，或保存为独立草稿。','aria-label':ink.working?'章节草稿':'章节正文',spellCheck:false,onChange:e=>ink.write(e.target.value),
+            readOnly:saving,...binding.fieldProps,
             onCompositionStart:()=>{writingIME.current=true},onCompositionEnd:()=>{writingIME.current=false},
-            onKeyDown:e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing&&!writingIME.current&&e.keyCode!==229){e.preventDefault();e.stopPropagation();if(editDirty)saveCurrent()}}}),
-          h('details',{className:'ink-chapter-extra'},h('summary',null,'章节概要、事件与状态变化 · '+chapterEvents.length+' 件'),
+            onKeyDown:e=>{if(binding.key(e))return;if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing&&!writingIME.current&&e.keyCode!==229){e.preventDefault();e.stopPropagation();if(editDirty)saveCurrent()}}}),
+          h('details',{key:selectedChapterId,className:'ink-chapter-extra'},h('summary',null,h('span',null,'章节概要、事件与状态变化'),h('span',{className:'ink-event-total'},chapterEvents.length+' 件'),h('span',{className:'ink-toggle-open'},'展开'),h('span',{className:'ink-toggle-close'},'收起')),
             h('textarea',{className:'wl-ch-summary-input',rows:2,readOnly:ink.working,value:chDraft.summary,placeholder:'一句话概要（会出现在时间轴、检索和共创上下文里）','aria-label':'章节概要',onChange:e=>setDraft({summary:e.target.value})}),
             h('div',{className:'wl-ch-events'},
               h('div',{className:'wl-ch-block-head'},h('div',{className:'wl-ch-block-title'},h(Icon,{name:'clock',size:14}),'本章事件与状态变化'),h(Btn,{size:'xs',icon:'plus',onClick:addEventForChapter},'添加本章事件')),
@@ -378,11 +416,14 @@ function StoryWorkshopPage() {
           h('span',{role:'status',className:cls('wl-ch-save-state',editDirty?'is-dirty':'is-saved')},(saving||ink.busy)?'保存中…':editDirty?'● 有未保存修改':ink.working?'草稿已保存':'正文已保存'),
           h('span',{className:'ink-grow'},wordCount(ink.text)+' 字'),
           h('button',{type:'button',className:'ink-button',onClick:()=>app.openMapRecord('chapter',selectedChapterId)},'章节地图'),
+          narrow&&h(Btn,{onClick:()=>{ink.openSources();Drawer(true);Nav(false)}},'资料'),
           narrow&&h(Btn,{onClick:co},'共创助手'))),
       h('aside', { className:'wl-ch-meta', 'aria-label':'共创、资料与版本', hidden:ink.focused },
-        h('header',{className:'ink-assistant-top'},h('strong',null,h(Icon,{name:'sparkles',size:15}),' 共创助手'),h('div',{className:'loom-nav'},narrow&&h(Btn,{size:'sm',onClick:()=>Drawer(false)},'收起'),h('button',{type:'button',className:'ink-button',onClick:()=>openModal('gallery')},'图片'),ink.paneTabs)),
+        h('header',{className:'ink-assistant-top'},ink.paneTabs,
+          h('div',{className:'ink-side-tools'},h('button',{type:'button',className:'ink-button ink-gallery-tool',title:'打开全局图片库',onClick:()=>openModal('gallery')},h(Icon,{name:'image',size:16}),'图片库'),narrow&&h(Btn,{size:'sm',onClick:()=>Drawer(false)},'收起'))),
         h('section', { key:ink.side, className:'ink-sidebar-document-scroll', 'aria-label':ink.side==='资料'?'本章资料与设置':'文稿版本列表', tabIndex:0, hidden:ink.side==='共创' },
-          ink.side==='资料'?h(ChapterSources,{key:selectedChapter.id,w:world,d:chDraft,working:ink.working,pending:chDirty,busy:saving||ink.busy,commit:saveCurrent,more:ink.paneDetails,advanced:
+          ink.side==='资料'&&!ink.working&&binding.sidebar,
+          ink.side==='资料'?h(ChapterSources,{key:selectedChapter.id,w:world,d:chDraft,working:ink.working,pending:chDirty,busy:saving||ink.busy,commit:saveReferences,more:ink.paneDetails,advanced:
         h('div', { className:'ink-advanced-meta', hidden: ink.side !== '资料' || ink.working },
         h('div', { className: 'wl-ch-meta-block' },
           h('div', { className: 'wl-ch-block-title' }, h(Icon, { name: 'compass', size: 14 }), '本章简报与文风'),
@@ -422,12 +463,12 @@ function StoryWorkshopPage() {
         h('div', { className: 'wl-ch-meta-block wl-ch-danger-zone' },
           h('div', { className: 'wl-ch-block-title' }, h(Icon, { name: 'alert', size: 14 }), '章节操作'),
           h('div', { className: 'wl-row', style: { gap: 6, flexWrap: 'wrap' } },
-            h(Btn, { size: 'xs', icon: 'sparkles', onClick: async () => { if (chDirty && !(await saveCurrent())) return; openModal('ai', { mode: 'story', targetSeriesId: selectedSeriesId, seriesId: selectedSeriesId, chapterId: selectedChapterId, inspirationIds: chDraft.linked }) } }, 'AI 续写本系列'),
+            h(Btn, { size: 'xs', icon: 'sparkles', onClick: () => { if (chDirty) return toast('请先明确保存或撤销本章修改，再续写系列。','info'); openModal('ai', { mode: 'story', targetSeriesId: selectedSeriesId, seriesId: selectedSeriesId, chapterId: selectedChapterId, inspirationIds: chDraft.linked }) } }, 'AI 续写本系列'),
             h(Btn, { size: 'xs', variant: 'ghost', icon: 'trash', onClick: () => confirm({ title: `删除章节《${selectedChapter.title || '未命名'}》？`, message: '这一章的正文、事件（章节专属）与连续性注记都会删除；可以先保存或导出工程备份。', danger: true, confirmLabel: '删除章节', onConfirm: async () => { try { const res = await api('chapter.delete', { worldId: world.id, id: selectedChapter.id }); applyResult(res); const next = world.chapters.filter((c) => c.seriesId === selectedChapter.seriesId && c.id !== selectedChapter.id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)); if (next[0]) openChapterNow(next[0].id); else { setSelectedChapterId(null); resetChapterDraft(null) } toast('章节已删除（Ctrl+Z 可撤回）', 'success') } catch (err) { toast(err.message, 'error') } } }) }, '删除本章'))))}):ink.paneDetails),
         ink.paneAssistant),
     )) : null
 
-  const seriesOverview = selectedSeries ? h('section', { className: 'wl-series-overview' },
+  const seriesOverview = !selectedChapter && selectedSeries ? h('section', { className: 'wl-series-overview' },
     h('div', { className: 'wl-series-overview-head' },
       h('div', { className: 'wl-detail-kicker' }, h('span', { className: 'wl-badge' }, '系列'), h(SeriesBadge, { series: selectedSeries }), selectedSeries.affectsWorld ? h('span', { className: 'wl-badge is-gold' }, '影响世界 · 同时属于故事世界') : null),
       h('h2', { className: 'wl-series-overview-title' }, selectedSeries.title),
@@ -452,7 +493,7 @@ function StoryWorkshopPage() {
   /* ------------------------------ lore tab ------------------------------ */
   const loreCategories = loreCategoriesFor(world).filter((c) => world.lore.some((l) => l.category === c))
   const loreItems = world.lore.filter((l) => (loreCat === 'all' || l.category === loreCat) && (!loreQuery.trim() || `${l.title} ${l.content} ${l.category} ${regionLabel(world, l.regionId)} ${(l.linkedInspirationIds || []).map((id) => (inspOf(world, id) || {}).title || '').join(' ')}`.toLowerCase().includes(loreQuery.trim().toLowerCase()))).slice().sort((a, b) => a.category.localeCompare(b.category, 'zh-CN'))
-  const loreView = h('div', { className: 'wl-lore-view' },
+  const loreView = subTab==='lore' && h('div', { className: 'wl-lore-view' },
     h('div', { className: 'wl-lore-toolbar' },
       h('div', { className: 'wl-searchbox', style: { flex: '1 1 220px', minWidth: 180 } }, h(Icon, { name: 'search', size: 14 }), h('input', { value: loreQuery, placeholder: '搜设定标题、正文、区域、灵感…', onChange: (e) => setLoreQuery(e.target.value), 'aria-label': '检索世界设定' })),
       h('div', { className: 'wl-chip-row' },
@@ -480,8 +521,8 @@ function StoryWorkshopPage() {
         })))
 
   /* ------------------------------ world events tab ------------------------------ */
-  const worldEvents = sortEventsChronologically(world.events.filter((e) => !e.chapterId))
-  const worldEventsView = h('div', { className: 'wl-events-view' },
+  const worldEvents = useMemo(()=>sortEventsChronologically(world.events.filter((e) => !e.chapterId)),[world.events])
+  const worldEventsView = subTab==='events' && h('div', { className: 'wl-events-view' },
     h('div', { className: 'wl-card' },
       h(SectionHead, { title: '世界事件', sub: '不属于任何章节的事件。它们同样会在世界时间轴上触发、由本地状态机按时间折叠，出现在地图与检索里；章节专属的事件请到那一章里编辑。', actions: h(Btn, { size: 'sm', variant: 'soft', icon: 'plus', onClick: () => openModal('event', { preset: { seriesId: null, chapterId: null, at: world.time.now ?? 0 } }) }, '添加世界事件') }),
       worldEvents.length === 0 ? h(InlineEmpty, null, '还没有独立于章节的世界事件。点「添加世界事件」创建一个：比如一场地震、一次政变、一条规则在某个时间点生效。') :
@@ -496,7 +537,7 @@ function StoryWorkshopPage() {
         }))),
     worldEvents.length ? h('p', { className: 'wl-tiny wl-dim', style: { margin: 0 } }, '提示：在事件编辑器里，可以把事件挂到某个系列的某章名下，或改回「世界事件」；章节事件在对应章节的编辑区里列出。') : null)
 
-  const timelineView = h('div', { className: 'wl-nle' },
+  const timelineView = subTab==='timeline' && h('div', { className: 'wl-nle' },
     h('div', { className: 'wl-nle-head' },
       h('div', { className: 'wl-nle-head-copy' },
         h('div', { className: 'wl-nle-title' }, h(Icon, { name: 'clock', size: 16 }), '事件时间线', h('span', { className: 'wl-badge' }, `${(world.events || []).length} 件`)),

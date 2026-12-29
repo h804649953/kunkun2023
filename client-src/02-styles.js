@@ -668,8 +668,6 @@ const WL_CSS = `
 .wl-ai-chapter-preview{border:1px solid var(--wl-border);border-radius:10px;background:var(--wl-surface);overflow:hidden}
 .wl-ai-chapter-preview>summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;cursor:pointer;font-size:12.5px;list-style:none}
 .wl-ai-chapter-preview>summary::-webkit-details-marker{display:none}
-.wl-ai-chapter-preview>summary::before{content:'▸';color:var(--wl-muted);font-size:11px;margin-right:1px}
-.wl-ai-chapter-preview[open]>summary::before{content:'▾'}
 .wl-ai-chapter-meta{font-size:11px;color:var(--wl-muted);padding:0 11px 5px 24px;line-height:1.6}
 .wl-ai-pre{white-space:pre-wrap;word-break:break-word;margin:0}
 .wl-ai-chapter-body{font-size:12.5px;line-height:1.78;padding:2px 12px 10px;max-height:260px;overflow:auto;color:var(--wl-text)}

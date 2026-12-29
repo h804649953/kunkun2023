@@ -1570,8 +1570,6 @@ const WL_CSS = `
 .wl-ai-chapter-preview{border:1px solid var(--wl-border);border-radius:10px;background:var(--wl-surface);overflow:hidden}
 .wl-ai-chapter-preview>summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;cursor:pointer;font-size:12.5px;list-style:none}
 .wl-ai-chapter-preview>summary::-webkit-details-marker{display:none}
-.wl-ai-chapter-preview>summary::before{content:'▸';color:var(--wl-muted);font-size:11px;margin-right:1px}
-.wl-ai-chapter-preview[open]>summary::before{content:'▾'}
 .wl-ai-chapter-meta{font-size:11px;color:var(--wl-muted);padding:0 11px 5px 24px;line-height:1.6}
 .wl-ai-pre{white-space:pre-wrap;word-break:break-word;margin:0}
 .wl-ai-chapter-body{font-size:12.5px;line-height:1.78;padding:2px 12px 10px;max-height:260px;overflow:auto;color:var(--wl-text)}
@@ -5033,7 +5031,7 @@ function StagePage() {
   const sec = (id, title, count, body, actions, icon) => h('section', { key: id, className: cls('wl-side-section', openSections[id] ? 'is-open' : 'is-collapsed') },
     h('div', { className: 'wl-side-section-head' },
       h('button', { type: 'button', className: 'wl-side-toggle', 'aria-expanded': !!openSections[id], onClick: () => toggleSection(id), title: openSections[id] ? '折叠' : '展开' },
-        h(Icon, { name: openSections[id] ? 'chevronDown' : 'chevronRight', size: 13 }),
+        h('span',{className:'wl-stage-toggle-label'},openSections[id]?'收起':'展开'),
         icon ? h(Icon, { name: icon, size: 13, className: 'wl-side-sec-icon' }) : null,
         h('span', { className: 'wl-side-section-title' }, title),
         count !== undefined && count !== null ? h('span', { className: 'wl-side-section-count' }, count) : null),
@@ -5137,7 +5135,7 @@ function StagePage() {
       : chapterNodes) : null
     return h('div', { key: s.id, className: 'wl-series-group' },
       h('div', { className: 'wl-series-head' },
-        h('button', { type: 'button', className: 'wl-tree-caret', title: collapsed ? '展开章节' : '折叠章节', 'aria-expanded': !collapsed, onClick: () => toggleSeriesCollapse(s.id) }, h(Icon, { name: collapsed ? 'chevronRight' : 'chevronDown', size: 12 })),
+        h('button', { type: 'button', className: 'wl-tree-caret', 'aria-label': collapsed ? '展开章节' : '折叠章节', title: collapsed ? '展开章节' : '折叠章节', 'aria-expanded': !collapsed, onClick: () => toggleSeriesCollapse(s.id) }, collapsed?'展开':'收起'),
         h('button', { type: 'button', className: cls('wl-side-row-main', selectedSeriesId === s.id && 'is-active'), onClick: () => changeTimelineTarget(s.id), title: `切到这个系列的时间轴（${tl ? tl.unit : ''}）` },
           h(IconTile, { world, iconId: resolveIcon(world, 'series', s), size: 20, accent: s.color || '#3b6ea5' }),
           h('span', { className: 'wl-side-row-name' }, s.title),
@@ -5160,7 +5158,7 @@ function StagePage() {
     ? h('div', { className: 'wl-side-empty' }, '当前层还没有区域。点「+」创建大陆、国家、城市、街区、地标或自然地理。')
     : h('div', { className: 'wl-region-tree' }, regionRows.map(({ r, depth, kids, pins, collapsed }) => h('div', { key: r.id, className: cls('wl-tree-row', selected && selected.kind === 'region' && selected.id === r.id && 'is-active') },
       h('div', { className: 'wl-tree-lead', style: { paddingLeft: depth * 12 } },
-        kids ? h('button', { type: 'button', className: 'wl-tree-caret', title: collapsed ? '展开子区域' : '折叠子区域', 'aria-expanded': !collapsed, onClick: (e) => { e.stopPropagation(); toggleRegionCollapse(r.id) } }, h(Icon, { name: collapsed ? 'chevronRight' : 'chevronDown', size: 11 })) : h('span', { className: 'wl-tree-caret-spacer' }),
+        kids ? h('button', { type: 'button', className: 'wl-tree-caret', 'aria-label': collapsed ? '展开子区域' : '折叠子区域', title: collapsed ? '展开子区域' : '折叠子区域', 'aria-expanded': !collapsed, onClick: (e) => { e.stopPropagation(); toggleRegionCollapse(r.id) } }, collapsed?'展开':'收起') : h('span', { className: 'wl-tree-caret-spacer' }),
         h('button', { type: 'button', className: 'wl-tree-main', onClick: () => focusRegion(r.id), title: `${r.name} · ${r.kind === 'nature' ? (T.natureTypes[r.natureType] || '自然地理') : T.regionKinds[r.kind]}${r.notes ? ` · ${r.notes}` : ''}` },
           h(IconTile, { world, iconId: resolveIcon(world, 'region', r), size: 20, accent: regionColor(r) }),
           h('span', { className: 'wl-tree-name' }, r.name),
@@ -5622,6 +5620,601 @@ function RelationsModal({ charId, onClose }) {
   )
 }
 
+/* ---- 07-mention-engine.js ---- */
+/* Chapter-local author decisions. Offsets are textarea UTF-16 [start,end).
+ * Operations are immutable and ordered. Never mutate a character or a world event. */
+function loomMentionOccurrences(text, word) {
+  const hits = []
+  if (!word || typeof word !== 'string') return hits
+  for (let pos = text.indexOf(word); pos >= 0; pos = text.indexOf(word, pos + word.length)) {
+    hits.push({ start: pos, end: pos + word.length })
+  }
+  return hits
+}
+
+function loomMentionCoordinate(text, word, range) {
+  if (!range || range.stale) return '待复核'
+  const hits = loomMentionOccurrences(text, word)
+  let line = 1, count = 0, i = 0, first = '', last = ''
+  for (const hit of hits) {
+    if (hit.end > range.end) break
+    while (i < hit.start) {
+      if (text[i] === '\n' || (text[i] === '\r' && text[i + 1] !== '\n')) { line++; count = 0 }
+      i++
+    }
+    count++
+    if (hit.start < range.start) continue
+    last = '第' + line + '行第' + count + '处'
+    if (!first) first = last
+  }
+  return first === last ? first : first + ' – ' + last
+}
+
+function loomMentionInside(range, hit) {
+  return !range.stale && range.start <= hit.start && hit.end <= range.end
+}
+
+// Content stamp, not a persistence revision or an authorization token.
+function loomMentionStamp(str) {
+  let hash = 0
+  for (let i = 0; i < str.length; i++) hash = (Math.imul(hash, 31) + str.charCodeAt(i)) | 0
+  return str.length.toString(36) + '-' + (hash >>> 0).toString(36)
+}
+
+function loomMentionAnchor(text, range, version) {
+  const {start, end} = range
+  const base = start ? text.lastIndexOf('\n', start - 1) + 1 : 0
+  const nl = text.indexOf('\n', start)
+  const paragraphId = range.paragraphId || version + ':' + base + ':' + loomMentionStamp(text.slice(base, nl < 0 ? text.length : nl))
+  return { ...range, start, end, version, paragraphId,
+    before: text.slice(Math.max(0, start - 16), start), after: text.slice(end, end + 16) }
+}
+
+function loomMentionApply(mentions = [], options = {}) {
+  const {text, word, mode, status, ranges = []} = options
+  if (!['current','custom','all'].includes(mode) || !['bound','unset','pending'].includes(status)
+    || typeof text !== 'string' || typeof word !== 'string' || !word.trim() || word.length > 512
+    || (status === 'bound' && !options.characterId)) return mentions
+  const hits = loomMentionOccurrences(text, word)
+  if (!hits.length) return mentions
+  const version = loomMentionStamp(text)
+  const selected = []
+  if (mode !== 'all') {
+    const seen = new Set()
+    for (const r of ranges) {
+      if (!r || r.stale || !Number.isInteger(r.start) || !Number.isInteger(r.end) ||
+        r.start < 0 || r.end > text.length || !hits.some(h => loomMentionInside(r,h))) continue
+      const key = r.start + ':' + r.end
+      if (seen.has(key)) continue
+      seen.add(key)
+      selected.push(loomMentionAnchor(text, {start:r.start, end:r.end}, version))
+      if (mode === 'current') break
+    }
+    if (!selected.length) return mentions
+  }
+  return [...mentions, {word, mode, ranges:selected, status, version,
+    characterId:status === 'bound' ? options.characterId : null,
+    instanceId:status === 'bound' ? options.instanceId || null : null,
+    identityLabel:status === 'unset' ? '' : options.identityLabel || ''}]
+}
+
+function loomMentionUndo(mentions = []) { return mentions.slice(0,-1) }
+
+function loomMentionScan(text, characters = [], mentions = []) {
+  const names = new Map(), ids = new Set(), decisions = new Map(), results = []
+  for (const c of characters) {
+    if (!c || !c.id) continue
+    ids.add(c.id)
+    for (const raw of [c.name, c.alias, ...(Array.isArray(c.aliases) ? c.aliases : [])]) {
+      if (typeof raw !== 'string' || !raw.trim()) continue
+      const word = raw.trim()
+      if (!names.has(word)) names.set(word, new Set())
+      names.get(word).add(c.id)
+    }
+  }
+  for (let i = 0; i < mentions.length; i++) {
+    const op = mentions[i]
+    if (!op || !op.word) continue
+    if (!names.has(op.word)) names.set(op.word, new Set())
+    if (!decisions.has(op.word)) decisions.set(op.word, [])
+    decisions.get(op.word).push(i)
+  }
+  for (const [word, candidates] of names) {
+    const order = decisions.get(word) || []
+    const candidateIds = [...candidates]
+    const paragraphActors = new Map(), unbound = []
+    for (const hit of loomMentionOccurrences(text, word)) {
+      let index = -1
+      for (let j=order.length-1; j>=0; j--) {
+        const op = mentions[order[j]]
+        if (op.mode === 'all' || (op.ranges || []).some(r => loomMentionInside(r,hit))) { index = order[j]; break }
+      }
+      const op = mentions[index]
+      const held = op?.holds?.some(r => loomMentionInside(r, hit))
+      const status = !op ? (candidates.size > 1 ? 'ambiguous' : 'candidate')
+        : held || (op.status === 'bound' && !ids.has(op.characterId)) ? 'pending' : op.status
+      const row = {...hit, word, status, candidateIds, operationIndex:index,
+        characterId:status === 'bound' ? op.characterId : null,
+        instanceId:status === 'bound' ? op.instanceId || null : null,
+        identityLabel:held ? '' : op?.identityLabel || ''}
+      results.push(row)
+      if (order.length > 1) {
+        const paragraph = text.lastIndexOf('\n', hit.start)
+        if (row.characterId) {
+          if (!paragraphActors.has(paragraph)) paragraphActors.set(paragraph,new Set())
+          paragraphActors.get(paragraph).add(row.instanceId || row.characterId)
+        } else if (!op) unbound.push([paragraph,row])
+      }
+    }
+    for (const [p,row] of unbound) if (paragraphActors.get(p)?.size > 1) row.status = 'pending'
+  }
+  return results.sort((a,b) => a.start-b.start || b.end-a.end)
+}
+
+// A unique paragraph match is stronger than raw offsets when prose moves as a block.
+function loomMentionRelocate(range, oldText, text, edit, word) {
+  if (range.stale) return range
+  let {start, end} = range
+  const {left, right, delta, version} = edit
+  const fail = () => ({...range, stale:true})
+  if (start < 0 || end > oldText.length || end <= start) return fail()
+  // Two paragraphs may begin with exactly the same name. A character diff
+  // alone would incorrectly leave that leading name on its former line.
+  if (edit.lines) {
+    const p = start ? oldText.lastIndexOf('\n', start - 1) + 1 : 0
+    const nl = oldText.indexOf('\n', start)
+    if (nl < 0 || end <= nl) {
+      const paragraph = oldText.slice(p, nl < 0 ? oldText.length : nl)
+      const to = edit.lines.after.get(paragraph)
+      // Offsets cannot tell which identical copy survived a paragraph deletion.
+      // Keep the decision for review instead of assigning it to the survivor.
+      if (edit.lines.before.get(paragraph) === -1 && edit.lines.balance.get(paragraph) > 0) return fail()
+      if (to >= 0 && edit.lines.before.get(paragraph) === p) {
+        return loomMentionAnchor(text, {...range,start:start+to-p,end:end+to-p},version)
+      }
+      // A removed paragraph and a surviving neighbour have the same prefix.
+      // Never reassign a decision to the neighbour merely because its offsets match.
+      if (to === undefined && edit.lines.before.get(paragraph) === p && edit.lines.dropped) {
+        const pos = start >= right ? start + delta : start
+        const base = pos ? text.lastIndexOf('\n',pos-1) + 1 : 0
+        const endLine = text.indexOf('\n',pos)
+        const survivor = text.slice(base,endLine < 0 ? text.length : endLine)
+        if (edit.lines.before.has(survivor)) return fail()
+      }
+    }
+  }
+  if (end <= left) {
+    // Editing after a range keeps its original anchors.
+  } else if (start >= right) {
+    start += delta
+    end += delta
+  } else {
+    const p = start ? oldText.lastIndexOf('\n', start - 1) + 1 : 0
+    const nl = oldText.indexOf('\n', end)
+    const block = oldText.slice(p, nl < 0 ? oldText.length : nl)
+    const unique = (source, target) => {
+      const pos = source.indexOf(target)
+      return pos >= 0 && source.indexOf(target, pos + 1) === -1 ? pos : -1
+    }
+    const moved = unique(text, block)
+    if (moved >= 0 && unique(oldText, block) === p) {
+      start += moved - p
+      end += moved - p
+    } else if (start <= left && right <= end && end-start > word.length && (start < left || right < end)) {
+      end += delta
+    } else {
+      // Never silently jump to the only remaining copy when one repeated clause was deleted.
+      const fragment = oldText.slice(start, end)
+      const to = unique(text, fragment)
+      if (to < 0 || unique(oldText, fragment) !== start) return fail()
+      start = to
+      end = start + fragment.length
+    }
+  }
+  if (start < 0 || end > text.length || !text.slice(start,end).includes(word)) return fail()
+  return loomMentionAnchor(text, {...range,start,end}, version)
+}
+
+function loomMentionRebase(mentions = [], oldText, newText) {
+  if (oldText === newText || !mentions.length) return mentions
+  let left = 0, right = oldText.length
+  const delta = newText.length - oldText.length
+  while (left < oldText.length && left < newText.length && oldText[left] === newText[left]) left++
+  while (right > left && right+delta > left && oldText[right-1] === newText[right+delta-1]) right--
+  const edit = {left,right,delta,version:loomMentionStamp(newText)}
+  const removed = oldText.slice(left,right), added = newText.slice(left,right+delta)
+  if (removed.includes('\n') || added.includes('\n')) {
+    const balance = new Map()
+    const locations = (value,increment) => {
+      const lines = new Map()
+      let offset = 0
+      for (const line of value.split('\n')) {
+        lines.set(line,lines.has(line) ? -1 : offset)
+        balance.set(line,(balance.get(line)||0)+increment)
+        offset += line.length+1
+      }
+      return lines
+    }
+    edit.lines = {before:locations(oldText,1),after:locations(newText,-1),balance,dropped:removed.includes('\n')}
+  }
+  const next = mentions.map(op => {
+    const move = r => loomMentionRelocate(r,oldText,newText,edit,op.word)
+    const updated = {...op, version:edit.version, ranges:(op.ranges || []).map(move)}
+    if (op.holds) updated.holds = op.holds.map(move)
+    return updated
+  })
+  // Preserve prior, explicit assignments. Newly typed mentions in a paragraph with
+  // more than one active referent require author choice rather than inheriting all.
+  const changed = newText.slice(Math.max(0,left-512),right+delta+512)
+  const ids = new Set(next.map(op=>op.characterId).filter(Boolean))
+  const identities = new Set(next.map(op=>op.instanceId || op.characterId).filter(Boolean))
+  if (identities.size < 2 || !next.some(op => changed.includes(op.word))) return next
+  const hits = loomMentionScan(newText,[...ids].map(id=>({id})),next)
+  const groups = new Map()
+  for (const h of hits) {
+    if (h.status !== 'bound') continue
+    const key = h.word + '\n' + newText.lastIndexOf('\n', h.start)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(h)
+  }
+  const unchangedLines = new Map()
+  for (const group of groups.values()) {
+    if (new Set(group.map(h=>h.instanceId || h.characterId)).size < 2) continue
+    // Moving an intact paragraph is not a new mention. A text diff can span
+    // several unchanged lines, including a scene with mixed identities.
+    if (edit.lines) {
+      const base = newText.lastIndexOf('\n', group[0].start) + 1
+      if (!unchangedLines.has(base)) {
+        const nl = newText.indexOf('\n',base)
+        const paragraph = newText.slice(base, nl < 0 ? newText.length : nl)
+        unchangedLines.set(base, edit.lines.after.get(paragraph) === base &&
+          edit.lines.before.get(paragraph) >= 0)
+      }
+      if (unchangedLines.get(base)) continue
+    }
+    for (const h of group) {
+      if (h.end <= left || h.start >= right+delta) continue
+      const op = next[h.operationIndex]
+      if (op.mode !== 'all' && op.ranges.some(r=>r.start===h.start && r.end===h.end)) continue
+      const hold = loomMentionAnchor(newText, {start:h.start,end:h.end},edit.version)
+      op.holds = [...(op.holds || []),hold]
+    }
+  }
+  return next
+}
+
+/* ---- 07-mention-ui.js ---- */
+/* Author-initiated text links. All changes stay in the current manuscript until Save. */
+function useLoomMentions({app,ink,paper,chapter,d,setDraft,enabled,composing,co,hideDrawer}) {
+  const {world,toast}=app
+  const [session,set]=useState(null),[scanned,scan]=useState(false),[limit,show]=useState(24)
+  const panel=useRef(null), coords=useRef(null), live=useRef(null), launching=useRef(false)
+  const lastLink=useRef(null)
+  const [picked,setPicked]=useState([])
+  const [shortcuts,changeShortcuts]=useState(()=>({bind:'l',clear:'u',...loadPrefs().mentionKeys}))
+  const shortcutName=k=>shortcuts[k]?'Ctrl+Alt+'+shortcuts[k].toUpperCase():'未启用'
+  function shortcutSelect(k,label){
+    return h('label',null,label,' ',h('select',{'aria-label':label+'快捷键',value:shortcuts[k],onChange:e=>{
+      const next={...shortcuts,[k]:e.target.value}
+      changeShortcuts(next);savePrefs({mentionKeys:next})
+    }},h('option',{value:''},'关闭'),
+      [...'abcdefghijlmnopqrtuvwx'].map(v=>h('option',{key:v,value:v,disabled:v===shortcuts[k==='bind'?'clear':'bind']},'Ctrl+Alt+'+v.toUpperCase()))))
+  }
+  const text=d?.content||'', ops=d?.mentions||[], chars=world.characters
+  const key=world.id+'/'+chapter?.id
+  const active=enabled && session?.key===key && session.text===text ? session:null
+  live.current={key,text,active}
+  useEffect(()=>()=>{live.current=null},[])
+  useEffect(()=>{set(null);scan(false);show(24)},[key,ink.working])
+  useEffect(()=>{setPicked([]);lastLink.current=null},[key,ink.working,text])
+  useEffect(()=>{
+    if(session && (!enabled||session.text!==text||session.key!==key))set(null)
+  },[enabled,text,key])
+  const patch=delta=>set(s=>s?{...s,...delta}:null)
+  const current=()=>{
+    const f=ink.field.current
+    return f&&f.selectionEnd>f.selectionStart?{start:f.selectionStart,end:f.selectionEnd}:null
+  }
+  function restore(r,locate=false) {
+    const f=ink.field.current
+    if(!f||!r||!f.isConnected||f.value!==text)return
+    f.focus({preventScroll:true})
+    f.setSelectionRange(r.start,r.end,r.direction)
+    if(!locate){
+      if(r.scroll!=null)paper.current.scrollTop=r.scroll
+      if(r.inner!=null)f.scrollTop=r.inner
+    }else{
+      // Measure wrapped lines using the native textarea font, width and spacing.
+      const mirror=document.createElement('div'),cs=getComputedStyle(f)
+      Object.assign(mirror.style,{position:'fixed',visibility:'hidden',pointerEvents:'none',whiteSpace:'pre-wrap',overflowWrap:'break-word',
+        width:f.clientWidth+'px',font:cs.font,lineHeight:cs.lineHeight,letterSpacing:cs.letterSpacing,top:'0'})
+      mirror.textContent=text.slice(0,r.start)+'\u200b'
+      document.body.appendChild(mirror)
+      const offset=mirror.offsetHeight;mirror.remove()
+      f.scrollTop=Math.max(0,offset-f.clientHeight/2)
+      const el=paper.current
+      el.scrollTop+=f.getBoundingClientRect().top-el.getBoundingClientRect().top+offset-f.scrollTop-el.clientHeight/2
+    }
+  }
+  const close=(focus=true)=>{
+    if(launching.current)return
+    set(null)
+    if(focus&&active){
+      const f=ink.field.current
+      const a=f?.selectionStart,b=f?.selectionEnd
+      requestAnimationFrame(()=>{
+        if(!f||!f.isConnected||live.current?.active||live.current?.key!==active.key)return
+        if(document.activeElement!==document.body&&document.activeElement!==f)return
+        if(f.selectionStart===a&&f.selectionEnd===b)restore(active.orig)
+      })
+    }
+  }
+  function open(kind,r=current(),xy=null,batch=null) {
+    if(!enabled||composing.current||launching.current)return
+    if(!r){toast('请先在正文中选中文字。','info');return}
+    const f=ink.field.current
+    const orig={start:r.start,end:r.end,scroll:paper.current.scrollTop,inner:f.scrollTop,direction:f.selectionDirection}
+    const raw=text.slice(r.start,r.end).trim()
+    const word=r.word||(!/[\s，。？！、；：「」“”]/.test(raw)&&raw.length<=24?raw:'')
+    const all=loomMentionScan(text,chars,ops)
+    const words=[...new Set(all.filter(x=>loomMentionInside(r,x)).map(x=>x.word))]
+    let initial=word || (words.length===1 ? words[0] : '')
+    if(kind==='new')initial=raw.slice(0,512)
+    const exact=all.find(x=>x.word===initial&&loomMentionInside(r,x))
+    const id=exact?.characterId||(exact?.candidateIds.length===1?exact.candidateIds[0]:'')
+    hideDrawer()
+    set({key,text,orig,kind,xy,word:initial,words,mode:batch?'custom':'current',ranges:batch||[orig],status:'bound',id,
+      name:initial,label:exact?.identityLabel||'',replace:-1,pick:-1,filter:'',token:uid('mention')})
+  }
+  const type=active?.kind, word=active?.word.trim()||''
+  const isCustom=active?.mode==='custom'
+  const ranges=isCustom?active.ranges:active?[active.orig]:[]
+  const matches=useMemo(()=>loomMentionOccurrences(text,word),[text,word])
+  const chosen=active?.mode==='all'?matches:matches.filter(x=>ranges.some(r=>loomMentionInside(r,x)))
+  const invalid=isCustom&&ranges.some(r=>!matches.some(x=>loomMentionInside(r,x)))
+  const hits=useMemo(()=> (active || (scanned && ink.side==='资料' && !ink.working)) ? loomMentionScan(text,chars,ops):[],[scanned,ink.side,ink.working,text,chars,ops,!!active])
+  const decisions=active?hits.filter(x=>x.word===word&&x.operationIndex>=0&&(active.mode==='all'||ranges.some(r=>loomMentionInside(r,x)))):[]
+  const coord=r=>loomMentionCoordinate(text,word,r)
+  function change(kind){
+    patch({kind,xy:null,...(kind==='new'?{name:word}:{}),...(kind==='pending'?{status:'pending'}:{})})
+  }
+  function addRange(){
+    if(!isCustom||composing.current)return
+    const range=current()
+    if(!range)return
+    if(!coord(range)){toast('选区内没有完整的「'+word+'」。请重选。','info');return}
+    const same=ranges.findIndex(r=>r.start===range.start&&r.end===range.end)
+    if(same>=0){patch({pick:same,replace:-1});return}
+    const next=ranges.slice(),i=active.replace>=0?active.replace:next.length
+    next[i]=range
+    patch({ranges:next,pick:-1,replace:-1})
+  }
+  const removeRange=i=>patch({ranges:ranges.filter((_,j)=>j!==i),pick:-1,replace:-1})
+  const chooseMode=mode=>patch({mode,replace:-1,pick:-1})
+  const esc=()=>active.replace>=0?patch({replace:-1}):close()
+  const composingNow=e=>e.nativeEvent?.isComposing||e.isComposing||composing.current||e.keyCode===229
+  function fieldKey(e){
+    if(!enabled||composingNow(e)||e.getModifierState?.('AltGraph'))return false
+    if(!active&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='z'&&lastLink.current===ops){
+      e.preventDefault();e.stopPropagation();undoLink();return true
+    }
+    if(active&&e.key==='Escape'){e.preventDefault();esc();return true}
+    if(isCustom&&e.key==='Enter'&&!e.ctrlKey&&!e.metaKey&&current()){e.preventDefault();addRange();return true}
+    if(current()&&(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))){e.preventDefault();open('menu');return true}
+    const command=['bind','clear'].find(k=>shortcuts[k]&&shortcuts[k]===e.key.toLowerCase())
+    if(e.ctrlKey&&e.altKey&&!e.shiftKey&&command){
+      e.preventDefault();e.stopPropagation();open(command);return true
+    }
+    return false
+  }
+  const fieldProps={
+    onContextMenu:e=>{
+      if(!enabled||!current()||composingNow(e)||e.shiftKey)return
+      e.preventDefault()
+      open('menu',current(),{x:e.clientX,y:e.clientY})
+    },
+    onMouseUp:e=>{if(isCustom&&e.button===0)addRange()}
+  }
+  React.useLayoutEffect(()=>{
+    if(!active||!panel.current)return
+    const node=panel.current
+    if(type==='menu'){
+      const p=active.xy||ink.field.current.getBoundingClientRect()
+      const box=node.getBoundingClientRect()
+      node.style.left=Math.max(6,Math.min(innerWidth-box.width-8,p.x))+'px'
+      node.style.top=Math.max(6,Math.min(innerHeight-box.height-8,Math.max(p.y,60)))+'px'
+    }
+    node.querySelector('[data-primary]')?.focus({preventScroll:true})
+  },[type,active?.token])
+  useEffect(()=>{
+    if(type!=='menu')return
+    const outside=e=>{if(!panel.current?.contains(e.target))set(null)}
+    document.addEventListener('pointerdown',outside,true)
+    return ()=>document.removeEventListener('pointerdown',outside,true)
+  },[type])
+  function clip(action) {
+    const f=ink.field.current
+    restore(active.orig)
+    set(null)
+    if(action==='selectAll'){f.select();return}
+    if(action==='paste'){
+      const fail=()=>toast('请在正文中按 Ctrl+V 粘贴。','info')
+      if(!navigator.clipboard?.readText)return fail()
+      navigator.clipboard.readText().then(s=>{
+        if(!f.isConnected||f.value!==text||document.activeElement!==f||f.selectionStart!==active.orig.start||f.selectionEnd!==active.orig.end)return fail()
+        if(s&&!document.execCommand('insertText',false,s))fail()
+      }).catch(fail)
+    }else if(!document.execCommand(action))toast('请使用原生编辑快捷键，或按住 Shift 右键。','info')
+  }
+  const locked=!active||active.busy||invalid||!chosen.length||!word||word.length>512||
+    (type==='new'&&!active.name.trim())||(type==='bind'&&!active.id)
+  async function apply(){
+    if(locked||launching.current||active.replace>=0)return
+    const status=type==='clear'?'unset':type==='pending'?'pending':'bound'
+    let characterId=active.id
+    if(type==='new'){
+      launching.current=true
+      patch({busy:true})
+      try{
+        const result=await api('character.save',{worldId:world.id,item:{name:active.name.trim()}})
+        if(!result?.item?.id)throw Error('未取得人物档案，未添加关联。')
+        if(live.current?.key!==key)return
+        app.applyResult(result)
+        if(live.current?.active?.token!==active.token){toast('档案已创建，选文已改变，请重新关联。','info');return}
+        characterId=result.item.id
+      }catch(e){toast(e.message,'error');patch({busy:false});return}
+      finally{launching.current=false}
+    }
+    const identityLabel=type==='bind'||type==='pending'?active.label.trim():''
+    const instanceId=status==='bound'&&identityLabel?
+      ops.find(o=>o.characterId===characterId&&o.identityLabel===identityLabel&&o.instanceId)?.instanceId||uid('local'):null
+    const next=loomMentionApply(ops,{word,mode:active.mode,ranges,status,text,characterId,instanceId,identityLabel})
+    if(next===ops){toast('选区已变化，请重新选择。','info');return}
+    lastLink.current=next
+    setPicked([])
+    setDraft({mentions:next})
+    scan(true)
+    close()
+    toast((type==='new'?'档案已建。':'')+chosen.length+' 处'+(type==='clear'?'已取消关联':'已标记')+'，保存正文后生效。','success')
+  }
+  const btn=(label,fn,props={})=>h('button',{className:'ink-button',type:'button',onClick:fn,...props},label)
+  const input=(title,value,onChange,props={})=>h('input',{'aria-label':title,placeholder:title,
+    maxLength:512,value,onChange:e=>onChange(e.target.value),...props})
+  const row=(...children)=>h('div',{className:'mention-row'},...children)
+  const menuKey=e=>{
+    if(composingNow(e))return
+    if(e.key==='Escape'){e.stopPropagation();e.preventDefault();esc();return}
+    if(type==='menu'&&['ArrowUp','ArrowDown'].includes(e.key)){
+      const buttons=[...panel.current.querySelectorAll('button:not(:disabled)')]
+      buttons[(buttons.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus()
+      e.preventDefault()
+    }
+    if(type!=='menu'&&!e.target.closest('input,select,textarea')){
+      if(['1','2','3'].includes(e.key)){
+        e.preventDefault();chooseMode(['current','custom','all'][+e.key-1])
+      }
+    }
+  }
+  const menu=type==='menu'&&h('div',{ref:panel,className:'mention-menu',role:'group','aria-label':'正文操作',onKeyDown:menuKey},
+    row(...[['撤销','undo'],['剪切','cut'],['复制','copy'],['粘贴','paste'],['全选','selectAll']].map(([s,id])=>btn(s,()=>clip(id),{key:id}))),
+    btn('关联人物',()=>change('bind'),{'data-primary':'',title:shortcutName('bind')}),
+    btn('新建人物'+(word?'「'+excerpt(word,15)+'」':''),()=>change('new')),
+    btn('身份待定',()=>change('pending')),
+    btn('取消关联',()=>change('clear'),{title:shortcutName('clear')}),
+    btn('选段共创',()=>{restore(active.orig);set(null);co()}),
+    btn('关闭',()=>close()))
+  const chipBox=isCustom&&h('div',{ref:coords,className:'mention-coords',role:'group',tabIndex:0,'aria-label':'坐标框',
+    onKeyDown:e=>{
+      if(e.key!=='Backspace'||composingNow(e))return
+      e.preventDefault();e.stopPropagation()
+      if(ranges.length)removeRange(active.pick<0?ranges.length-1:active.pick)
+      coords.current.focus()
+    }},
+    ...ranges.map((r,i)=>h('span',{key:r.start+'-'+r.end,className:cls('mention-chip',active.pick===i&&'picked')},
+      btn(coord(r)||'无匹配',()=>{restore(r,true);patch({pick:i});coords.current.focus({preventScroll:true})},
+        {title:text.slice(Math.max(0,r.start-8),r.end+8)}),
+      btn(active.replace===i?'重选中':'重选',()=>{patch({replace:i,pick:i});ink.field.current.focus({preventScroll:true})},{'aria-label':'重选第'+(i+1)+'项'}),
+      btn('×',()=>removeRange(i),{'aria-label':'移除第'+(i+1)+'项'}))),
+    h('small',null,active.replace>=0?'下一次选文替换第 '+(active.replace+1)+' 项 · Esc 返回':'拖选可追加，键盘选区按 Enter 追加。在框内按退格移除坐标。'))
+  const actions={bind:'关联人物',pending:'身份待定',new:'新建人物',clear:'取消关联'}
+  const ids=chars.filter(c=>!active?.filter||[c.name,c.alias,c.faction,c.title].join(' ').includes(active.filter)||c.id===active.id)
+  const labels=[...new Set(ops.filter(o=>o.characterId===active?.id&&o.identityLabel).map(o=>o.identityLabel))]
+  const bar=active&&type!=='menu'&&h('section',{ref:panel,className:'mention-bar','aria-label':'正文人物关联',onKeyDown:menuKey},
+    row(h('b',null,actions[type]),h('small',null,'仅记录提及，不改变登场或事件'),
+      type!=='clear'&&btn(type==='bind'?'身份待定':'选择人物',()=>change(type==='bind'?'pending':'bind')),
+      type==='bind'&&btn('新建人物',()=>change('new'))),
+    row(input('正文称呼',active.word,v=>patch({word:v,id:'',label:''}),{'data-primary':'',list:'loom-mention-words'}),
+      h('datalist',{id:'loom-mention-words'},active.words.map(w=>h('option',{key:w,value:w}))),
+      type==='bind'&&input('搜索人物',active.filter,v=>patch({filter:v,id:'',label:''})),
+      type==='bind'&&h('select',{'aria-label':'目标人物',value:active.id,onChange:e=>{
+        const c=chars.find(c=>c.id===e.target.value)
+        const best=[c?.name,c?.alias].find(v=>v&&text.slice(active.orig.start,active.orig.end).includes(v))
+        patch({id:e.target.value,label:'',word:active.word||best||''})
+      }},h('option',{value:''},'选择人物'),ids.map(c=>h('option',{key:c.id,value:c.id},
+        [c.name,c.title,c.faction,c.alias,chars.some(x=>x!==c&&x.name===c.name)?c.id.slice(-5):''].filter(Boolean).join(' · ')))),
+      type==='new'&&input('人物姓名',active.name,v=>patch({name:v})),
+      (type==='bind'||type==='pending')&&input(type==='bind'?'临时身份，如分身甲（可空）':'待定称呼（可空）',active.label,v=>patch({label:v}),{list:'loom-mention-labels'}),
+      h('datalist',{id:'loom-mention-labels'},labels.map(v=>h('option',{key:v,value:v})))),
+    type==='new'&&h('small',null,'应用后独立建档，放弃本章修改不会删除档案。'),
+    h('div',{className:'mention-row',role:'group','aria-label':'应用范围',onKeyDown:e=>{
+      if(composingNow(e))return
+      const modes=['current','custom','all']
+      if(e.key==='Enter'&&e.target.getAttribute('aria-pressed')==='true'){
+        e.preventDefault();apply();return
+      }
+      const ix=['1','2','3'].includes(e.key)?+e.key-1:e.key==='ArrowRight'?(modes.indexOf(active.mode)+1)%3:e.key==='ArrowLeft'?(modes.indexOf(active.mode)+2)%3:-1
+      if(ix>=0){e.preventDefault();e.stopPropagation();chooseMode(modes[ix]);e.currentTarget.children[ix].focus()}
+    }},...[['current','仅此处'],['custom','自定义范围'],['all','全选（本章同称呼）']].map(([k,v])=>btn(v,()=>chooseMode(k),{key:k,'aria-pressed':active.mode===k}))),
+    chipBox,
+    row(h('small',{role:'status'},invalid?'有坐标未匹配，请重选或移除':!word?'请指定正文中的称呼':!chosen.length?'没有匹配，请调整选区或称呼':
+      (isCustom?ranges.length+' 个范围 · ':'')+'共 '+chosen.length+' 处 · 替换 '+decisions.length+' 处'),
+      btn('取消',()=>close(),{disabled:active.busy}),btn(active.busy?'建档中…':type==='new'?'建档并关联':'应用',apply,{disabled:locked||active.replace>=0,className:'ink-button ink-primary'})))
+  function scanNow(){scan(true);show(24)}
+  function undoLink(){
+    if(!ops.length||!enabled)return
+    lastLink.current=null
+    set(null);setPicked([]);setDraft({mentions:loomMentionUndo(ops)});scanNow()
+  }
+  function editPicked(kind){
+    // Never reuse old character IDs after a sidebar rescan.
+    const rows=hits.filter(x=>picked.some(r=>r.start===x.start&&r.end===x.end&&r.word===x.word))
+    if(rows.length!==picked.length){setPicked([]);toast('选文已变化，请重新选择。','info');return}
+    const ranges=rows.map(({start,end})=>({start,end}))
+    if(rows.length)open(kind,rows[0],null,ranges)
+  }
+  const stale=ops.reduce((n,o)=>n+(o.ranges||[]).filter(r=>r.stale).length,0)
+  const nameOf=id=>chars.find(c=>c.id===id)?.name
+  const summary=r=>r.status==='bound'?[nameOf(r.characterId),r.identityLabel||'仅提及'].join(' · '):
+    ({unset:'未定',pending:'待确认',candidate:'候选',ambiguous:'同名待选'})[r.status]
+  const groups=useMemo(()=>{
+    const byWord=new Map()
+    for(const r of hits){
+      if(!byWord.has(r.word))byWord.set(r.word,{word:r.word,rows:[],ids:new Set()})
+      const group=byWord.get(r.word)
+      group.rows.push(r)
+      if(r.status==='bound'&&r.characterId)group.ids.add(r.characterId)
+    }
+    return [...byWord.values()]
+  },[hits])
+  const occurrence=r=>h('div',{key:r.start+':'+r.end,className:'mention-entry'},
+        row(h('input',{type:'checkbox','aria-label':'选择'+r.word+' · '+loomMentionCoordinate(text,r.word,r),
+            disabled:!enabled||!!(picked.length&&picked[0].word!==r.word),
+            checked:picked.some(x=>x.start===r.start&&x.end===r.end&&x.word===r.word),
+            onChange:e=>setPicked(e.target.checked?[...picked,r]:picked.filter(x=>x.start!==r.start||x.end!==r.end))}),
+          btn(loomMentionCoordinate(text,r.word,r),()=>{hideDrawer();requestAnimationFrame(()=>restore(r,true))},{title:loomMentionCoordinate(text,r.word,r)+' · 定位'}),
+          h('small',null,summary(r)),btn('指定',()=>open('bind',r)),r.operationIndex>=0&&btn('解除',()=>open('clear',r))),
+        h('small',null,text.slice(Math.max(0,r.start-10),r.end+12)))
+  const groupView=({word,rows,ids})=>{
+    const bound=rows.filter(x=>x.status==='bound').length
+    return h('section',{className:'mention-group',key:word},
+      h('div',{className:'mention-group-head'},h('strong',null,word),h('small',null,rows.length+' 处 · '+(bound===rows.length?'全部已关联':(rows.length-bound)+' 处待定'))),
+      ...[...ids].map(id=>{
+        const c=chars.find(c=>c.id===id)
+        if(!c)return null
+        const title=c.name+(chars.some(other=>other.id!==id&&other.name===c.name)?' · '+(c.title||c.faction||'')+' '+id.slice(-5):'')
+        return btn(ids.size>1||c.name!==word||title!==word?title+' · 在舞台查看':'在舞台查看',()=>app.openMapRecord('character',id,chapter.id),
+          {key:id,'aria-label':'在舞台查看'+title,title:'在舞台查看'+title,className:'ink-button mention-stage-link'})
+      }),
+      h('details',null,h('summary',null,'查看提及 · '+rows.length+' 处'),
+        ...rows.slice(0,limit).map(occurrence),
+        rows.length>limit&&btn('查看更多提及',()=>show(limit+24))))
+  }
+  const sidebar=ink.side==='资料'&&h('section',{className:'mention-side','aria-label':'本章人物'},
+    h('div',{className:'mention-heading'},h('h3',null,'本章人物'),btn('新建人物',()=>app.openModal('character',{}))),
+    row(btn('扫描本章',scanNow,{className:'ink-button ink-primary'}),btn('关联所选文字',()=>open('bind')),btn('取消关联',()=>open('clear'))),
+    h('small',null,'只匹配已登记的姓名与别名，关联随正文保存。'),
+    ops.length>0&&btn('撤销上次关联',undoLink,{disabled:!enabled}),
+    stale>0&&h('p',null,stale+' 个旧范围待复核，请按当前正文重选。'),
+    scanned&&h('div',{className:'mention-results'},
+      h('small',null,'找到 '+hits.length+' 处 · 已关联 '+hits.filter(x=>x.status==='bound').length+' 处'),
+      picked.length>0&&row(h('small',null,'已选「'+picked[0].word+'」'+picked.length+' 处'),
+        btn('批量指定',()=>editPicked('bind')),btn('批量取消关联',()=>editPicked('clear')),btn('清空选择',()=>setPicked([]))),
+      ...groups.slice(0,limit).map(groupView),
+      groups.length>limit&&btn('查看更多称呼',()=>show(limit+24))),
+    h('details',{className:'mention-hotkeys'},h('summary',null,'关联快捷键'),row(shortcutSelect('bind','关联'),shortcutSelect('clear','取消关联'))))
+  return {key:fieldKey,fieldProps,overlay:menu||bar,sidebar}
+}
+
 /* ---- 07-stories.js ---- */
 /* Story workshop: series → chapters (full prose per chapter), lore library, world events, and their editors. */
 
@@ -5634,6 +6227,7 @@ function draftFromChapter(ch) {
     reliability: (ch.time && ch.time.reliability) || 'approx', timeNote: (ch.time && ch.time.note) || '',
     worldAt: ch.worldAt !== null && ch.worldAt !== undefined ? ch.worldAt : '',
     linked: [...(ch.linkedInspirationIds || [])], characters: [...(ch.characterIds || [])], brief: ch.brief || '',
+    mentions: ch.mentions || [],
     joinId: ch.joinId || '', threads: ch.threads || '', knowledge: ch.knowledge || '',
   }
 }
@@ -5667,7 +6261,14 @@ function StoryWorkshopPage() {
   const [chDraft, setChDraft] = useState(() => (selectedChapter ? draftFromChapter(selectedChapter) : null))
   const chapterBaseline = useRef(selectedChapter)
   const resetChapterDraft = (ch) => { chapterBaseline.current = ch; setChDraft(ch ? draftFromChapter(ch) : null) }
-  const setDraft = (patch) => setChDraft((d) => ({ ...d, ...patch }))
+  const setDraft = (patch) => setChDraft((d) => {
+    if (!d) return d
+    const next={...d,...patch}
+    if (patch.content!==undefined && patch.content!==d.content && d.mentions.length && !patch.mentions) {
+      next.mentions=loomMentionRebase(d.mentions,d.content,patch.content)
+    }
+    return next
+  })
   const sameChapter = chapterBaseline.current && chapterBaseline.current.id === selectedChapter?.id
   const chDirty = !!(sameChapter && chDraft) && JSON.stringify(chDraft) !== JSON.stringify(draftFromChapter(chapterBaseline.current))
   const ink = useWritingDesk(app, selectedChapter, chDraft, setDraft, chapterBaseline, resetChapterDraft, chDirty)
@@ -5690,6 +6291,9 @@ function StoryWorkshopPage() {
   const selectedSide=useRef(ink.side)
   const paper=useRef()
   const co=()=>{ink.openAssistant();Drawer(true);Nav(narrow?false:navOverride)}
+  const binding=useLoomMentions({app,ink,paper,chapter:selectedChapter,d:chDraft,setDraft,
+    enabled:subTab==='chapters'&&!ink.working&&sameChapter&&!saving&&!ink.busy,
+    composing:writingIME,co,hideDrawer:()=>Drawer(false)})
   React.useLayoutEffect(()=>{
     if(!selectedChapterId||!paper.current)return
     memory.lastChapter=selectedChapterId
@@ -5795,21 +6399,43 @@ function StoryWorkshopPage() {
     const chs = world.chapters.filter((c) => c.seriesId === id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     guardAction(() => { if (chs[0]) openChapterNow(chs[0].id); else openSeriesNow(id) })
   }
-  const saveCurrent = async (reference) => {
+  // References are a partial update. Never publish draft prose or pending bindings here.
+  const saveReferences = async (reference) => {
+    if (!selectedChapter || !chDraft || savingRef.current || ink.busy || ink.working) return false
+    savingRef.current=true;setSaving(true)
+    const patch={linked:reference.linked}
+    const item={id:selectedChapter.id,expected:chapterBaseline.current.updatedAt??null,linkedInspirationIds:reference.linked}
+    if(reference.characters) item.characterIds=patch.characters=reference.characters
+    if(reference.regionId!==undefined) {
+      patch.regionId=reference.regionId||''
+      item.regionId=patch.regionId||null
+      item.layerId=patch.layerId=world.regions.find(r=>r.id===item.regionId)?.layerId||''
+    }
+    try {
+      const res=await api('chapter.save',{worldId:world.id,item})
+      if (!res?.item) throw Error('保存未确认，请重试。')
+      if(chapterBaseline.current?.id!==item.id)return false
+      chapterBaseline.current=res.item
+      setDraft(patch);applyResult(res);toast('已保存引用，正文及提及未提交。','success')
+      return true
+    } catch(err){await ink.handleSaveError(err);return false}
+    finally{savingRef.current=false;setSaving(false)}
+  }
+  const saveCurrent = async () => {
     if (!selectedChapter || !chDraft || savingRef.current || ink.busy) return false
     if (ink.working) return !!(await ink.savePaper())
     if (!chDraft.seriesId) { toast('章节必须属于一个系列。', 'error'); return false }
     savingRef.current = true; setSaving(true)
     try {
       const payload = {
-        id: selectedChapter.id, expected: chapterBaseline.current?.updatedAt ?? selectedChapter.updatedAt, seriesId: chDraft.seriesId, order: Number(chDraft.order) || 0, title: chDraft.title.trim() || `第 ${(Number(chDraft.order) || 0) + 1} 章`,
+        id: selectedChapter.id, expected: chapterBaseline.current?.updatedAt ?? selectedChapter.updatedAt ?? null, seriesId: chDraft.seriesId, order: Number(chDraft.order) || 0, title: chDraft.title.trim() || `第 ${(Number(chDraft.order) || 0) + 1} 章`,
         summary: chDraft.summary, content: chDraft.content, povCharacterId: chDraft.povCharacterId || null, regionId: chDraft.regionId || null, layerId: chDraft.layerId || '',
         linkedInspirationIds: chDraft.linked, characterIds: chDraft.characters,
+        mentions: chDraft.mentions,
         time: { label: chDraft.timeLabel, from: parseNumField(chDraft.timeFrom), to: parseNumField(chDraft.timeTo), reliability: chDraft.reliability, note: chDraft.timeNote },
         worldAt: parseNumField(chDraft.worldAt),
         brief: chDraft.brief || '', joinId: chDraft.joinId, threads: chDraft.threads, knowledge: chDraft.knowledge,
       }
-      if(Array.isArray(reference?.linked)){payload.linkedInspirationIds=reference.linked;if(reference.characters)payload.characterIds=reference.characters;if(reference.regionId!==undefined){payload.regionId=reference.regionId||null;payload.layerId=world.regions.find(r=>r.id===reference.regionId)?.layerId||''}}
       const res = await api('chapter.save', { worldId: world.id, item: payload })
       if (!res?.item) throw Error('服务器未确认保存，局部输入未清除。')
       resetChapterDraft(res.item)
@@ -5844,9 +6470,9 @@ function StoryWorkshopPage() {
     } catch (err) { toast(err.message, 'error') } finally { setBriefBusy(false) }
   }
 
-  const chapterEvents = selectedChapter ? world.events.filter((e) => e.chapterId === selectedChapter.id).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)) : []
-  const chapterEventBuckets = eventBucketsOf(chapterEvents)
-  const allEventBuckets = eventBucketsOf(world.events || [])
+  const chapterEvents = useMemo(()=>selectedChapter ? world.events.filter((e) => e.chapterId === selectedChapter.id).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)) : [],[selectedChapter, world.events])
+  const chapterEventBuckets = useMemo(()=>eventBucketsOf(chapterEvents),[chapterEvents])
+  const allEventBuckets = useMemo(()=>eventBucketsOf(world.events || []),[world.events])
   const reorderEventGroup = async (ids) => {
     try {
       const res = await api('event.reorder', { worldId: world.id, ids })
@@ -5887,7 +6513,7 @@ function StoryWorkshopPage() {
           (e.effects || []).length ? h('span', { className: 'wl-badge' }, `${e.effects.length} 项变化`) : null)
       )
     })))
-  const seriesTimelineInfo = (selectedSeries && selectedChapter) ? seriesTimeline(world, selectedSeries.id) : null
+  const seriesTimelineInfo = useMemo(()=>(selectedSeries && selectedChapter) ? seriesTimeline(world, selectedSeries.id) : null,[world,selectedSeries,selectedChapter])
   const fuzzPreview = (() => {
     if (!selectedSeries || !chDraft) return null
     const tl = seriesTimeline(world, selectedSeries.id)
@@ -5910,35 +6536,38 @@ function StoryWorkshopPage() {
   })()
 
   /* ------------------------------ left navigator ------------------------------ */
-  const navSeriesNodes = seriesList.map((s) => {
+  // Memoized controls must consult the current draft before leaving.
+  const requestActionRef=useRef(null)
+  requestActionRef.current={requestChapter,requestSeries,requestCreateChapter}
+  const navSeriesNodes = useMemo(()=>seriesList.map((s) => {
     const chs = world.chapters.filter((c) => c.seriesId === s.id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     const collapsed = collapsedSeries.has(s.id)
     const activeSeries = selectedSeriesId === s.id
     const tl = seriesTimeline(world, s.id)
     const pov = charOf(world, s.povCharacterId)
     const chapterButtons = chs.map((ch) => h('button', {
-      key: ch.id, type: 'button', className: cls('wl-nav-chapter', selectedChapterId === ch.id && 'is-active'), onClick: () => requestChapter(ch.id), title: ch.summary || ch.title,
+      key: ch.id, type: 'button', className: cls('wl-nav-chapter', selectedChapterId === ch.id && 'is-active'), onClick: () => requestActionRef.current.requestChapter(ch.id), title: ch.summary || ch.title,
     },
       h('span', { className: 'wl-nav-chapter-order' }, String((Number(ch.order) || 0) + 1).padStart(2, '0')),
       h('span', { className: 'wl-nav-chapter-copy' },
         h('span', { className: 'wl-nav-chapter-title' }, ch.timelineReview?.length?'● 待复核 · ':'', ch.title || '未命名章节'),
         h('span', { className: 'wl-nav-chapter-sub' }, `${ch.time && ch.time.label ? excerpt(ch.time.label, 14) : '时间未定'}${ch.content ? ` · ${wordCount(ch.content)} 字` : ' · 无正文'}`))))
     const chapterArea = collapsed ? null : (chs.length === 0
-      ? h('div', { className: 'wl-nav-chapters-empty' }, '还没有章节。', h('button', { type: 'button', className: 'wl-linkbtn', onClick: () => requestCreateChapter(s.id) }, '写第一章'))
+      ? h('div', { className: 'wl-nav-chapters-empty' }, '还没有章节。', h('button', { type: 'button', className: 'wl-linkbtn', onClick: () => requestActionRef.current.requestCreateChapter(s.id) }, '写第一章'))
       : h('div', { className: 'wl-nav-chapters' }, chapterButtons))
     return h('div', { key: s.id, className: cls('wl-nav-series', activeSeries && 'is-active') },
       h('div', { className: 'wl-nav-series-head' },
-        h('button', { type: 'button', className: 'wl-tree-caret', title: collapsed ? '展开章节' : '折叠章节', onClick: () => setCollapsedSeries((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }), 'aria-expanded': !collapsed }, h(Icon, { name: collapsed ? 'chevronRight' : 'chevronDown', size: 12 })),
-        h('button', { type: 'button', className: 'wl-nav-series-main', onClick: () => requestSeries(s.id) },
+        h('button', { type: 'button', className: 'wl-tree-caret', 'aria-label': collapsed ? '展开章节' : '折叠章节', title: collapsed ? '展开章节' : '折叠章节', onClick: () => setCollapsedSeries((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n }), 'aria-expanded': !collapsed }, collapsed?'展开':'收起'),
+        h('button', { type: 'button', className: 'wl-nav-series-main', onClick: () => requestActionRef.current.requestSeries(s.id) },
           h('span', { className: 'wl-series-dot', style: { background: s.color || '#3b6ea5' } }),
           h('span', { className: 'wl-nav-series-name' }, s.title),
           s.affectsWorld ? h('span', { className: 'wl-side-flag', title: '影响世界：同时属于故事世界' }, '世') : null),
         h('span', { className: 'wl-nav-series-count' }, `${chs.length} 章`),
         h('button', { type: 'button', className: 'wl-row-act', title: '编辑系列设置', onClick: () => openModal('series', { item: s }) }, h(Icon, { name: 'edit', size: 12 })),
-        h('button', { type: 'button', className: 'wl-row-act', title: '在本系列新建章节', onClick: () => requestCreateChapter(s.id) }, h(Icon, { name: 'plus', size: 13 }))),
+        h('button', { type: 'button', className: 'wl-row-act', title: '在本系列新建章节', onClick: () => requestActionRef.current.requestCreateChapter(s.id) }, h(Icon, { name: 'plus', size: 13 }))),
       h('div', { className: 'wl-nav-series-meta' }, h(SeriesBadge, { series: s }), pov ? h('span', { className: 'wl-tiny wl-dim' }, `主 POV · ${pov.name}`) : null, tl && tl.fuzzyCount ? h('span', { className: 'wl-tiny wl-dim' }, `${tl.fuzzyCount} 章模糊顺延`) : null),
       chapterArea)
-  })
+  }),[seriesList,world,collapsedSeries,selectedSeriesId,selectedChapterId,requestActionRef])
   const chapterPeople = selectedChapter ? Array.from(new Set([selectedChapter.povCharacterId,...(selectedChapter.characterIds || [])])).filter(Boolean).map(id=>charOf(world,id)).filter(Boolean) : []
   const chapterRegion = selectedChapter?.regionId ? regionOf(world, selectedChapter.regionId) : null
   const chapterInspirations = (selectedChapter?.linkedInspirationIds || []).map(id=>inspOf(world,id)).filter(Boolean)
@@ -5979,6 +6608,7 @@ function StoryWorkshopPage() {
           h('span',{className:'ink-grow'}),ink.toolbar,h(Btn,{size:'sm',onClick:()=>Settings(true)},'排版')),
         h('div',{className:'ink-manuscript-mode','aria-label':'正文与草稿切换'},
           ink.modeTools,
+          h('button',{type:'button',className:'ink-button',disabled:!selection,onMouseDown:e=>e.preventDefault(),onClick:co},'选段共创'),
           h('button',{type:'button',className:'ink-button ink-primary',onClick:saveCurrent,disabled:saving||ink.busy||!editDirty,title:'Ctrl/⌘ + Enter'},(saving||ink.busy)?'保存中…':ink.working?'保存草稿':'保存正文')),
         changes.length>0&&h('details',{className:'loom-tl-review',style:{background:'#fff4dc',color:'#684116',padding:'6px 12px',fontSize:13,maxHeight:'32%',overflow:'auto',flexShrink:0}},
           h('summary',{style:{cursor:'pointer'}},'时间线有变动 · 正文待复核（'+changes.length+'）'),
@@ -5986,15 +6616,16 @@ function StoryWorkshopPage() {
           h('div',null,'正文未自动修改。可手动修订，或先选中正文，再交给共创助手。'),
           h(Btn,{size:'sm',disabled:ink.working,onMouseDown:e=>e.preventDefault(),onClick:promptTimeline},'带入选段改写'),
           h(Btn,{size:'sm',disabled:editDirty||saving||ink.busy,onClick:acknowledge},'已核对')),
+        binding.overlay,
         h('div',{className:'ink-paper-scroll',ref:paper},
-          selection&&h('button',{className:'loom-selection',onMouseDown:e=>e.preventDefault(),onClick:co},'选段共创'),
           ink.diff,
           h('div',{className:'ink-paper-kicker'},[selectedSeries?.title,chapterTimeText].filter(Boolean).join('　·　')),
           h('input',{className:'wl-ch-title-input',readOnly:ink.working,value:chDraft.title,placeholder:'章节标题','aria-label':'章节标题',onChange:e=>setDraft({title:e.target.value})}),
           h('textarea',{ref:ink.field,onSelect:e=>Selection(e.target.selectionEnd>e.target.selectionStart),style:{fontSize:ink.font,lineHeight:format.line},className:'wl-ch-content',value:ink.text,placeholder:'从第一句开始写，或保存为独立草稿。','aria-label':ink.working?'章节草稿':'章节正文',spellCheck:false,onChange:e=>ink.write(e.target.value),
+            readOnly:saving,...binding.fieldProps,
             onCompositionStart:()=>{writingIME.current=true},onCompositionEnd:()=>{writingIME.current=false},
-            onKeyDown:e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing&&!writingIME.current&&e.keyCode!==229){e.preventDefault();e.stopPropagation();if(editDirty)saveCurrent()}}}),
-          h('details',{className:'ink-chapter-extra'},h('summary',null,'章节概要、事件与状态变化 · '+chapterEvents.length+' 件'),
+            onKeyDown:e=>{if(binding.key(e))return;if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing&&!writingIME.current&&e.keyCode!==229){e.preventDefault();e.stopPropagation();if(editDirty)saveCurrent()}}}),
+          h('details',{key:selectedChapterId,className:'ink-chapter-extra'},h('summary',null,h('span',null,'章节概要、事件与状态变化'),h('span',{className:'ink-event-total'},chapterEvents.length+' 件'),h('span',{className:'ink-toggle-open'},'展开'),h('span',{className:'ink-toggle-close'},'收起')),
             h('textarea',{className:'wl-ch-summary-input',rows:2,readOnly:ink.working,value:chDraft.summary,placeholder:'一句话概要（会出现在时间轴、检索和共创上下文里）','aria-label':'章节概要',onChange:e=>setDraft({summary:e.target.value})}),
             h('div',{className:'wl-ch-events'},
               h('div',{className:'wl-ch-block-head'},h('div',{className:'wl-ch-block-title'},h(Icon,{name:'clock',size:14}),'本章事件与状态变化'),h(Btn,{size:'xs',icon:'plus',onClick:addEventForChapter},'添加本章事件')),
@@ -6003,11 +6634,14 @@ function StoryWorkshopPage() {
           h('span',{role:'status',className:cls('wl-ch-save-state',editDirty?'is-dirty':'is-saved')},(saving||ink.busy)?'保存中…':editDirty?'● 有未保存修改':ink.working?'草稿已保存':'正文已保存'),
           h('span',{className:'ink-grow'},wordCount(ink.text)+' 字'),
           h('button',{type:'button',className:'ink-button',onClick:()=>app.openMapRecord('chapter',selectedChapterId)},'章节地图'),
+          narrow&&h(Btn,{onClick:()=>{ink.openSources();Drawer(true);Nav(false)}},'资料'),
           narrow&&h(Btn,{onClick:co},'共创助手'))),
       h('aside', { className:'wl-ch-meta', 'aria-label':'共创、资料与版本', hidden:ink.focused },
-        h('header',{className:'ink-assistant-top'},h('strong',null,h(Icon,{name:'sparkles',size:15}),' 共创助手'),h('div',{className:'loom-nav'},narrow&&h(Btn,{size:'sm',onClick:()=>Drawer(false)},'收起'),h('button',{type:'button',className:'ink-button',onClick:()=>openModal('gallery')},'图片'),ink.paneTabs)),
+        h('header',{className:'ink-assistant-top'},ink.paneTabs,
+          h('div',{className:'ink-side-tools'},h('button',{type:'button',className:'ink-button ink-gallery-tool',title:'打开全局图片库',onClick:()=>openModal('gallery')},h(Icon,{name:'image',size:16}),'图片库'),narrow&&h(Btn,{size:'sm',onClick:()=>Drawer(false)},'收起'))),
         h('section', { key:ink.side, className:'ink-sidebar-document-scroll', 'aria-label':ink.side==='资料'?'本章资料与设置':'文稿版本列表', tabIndex:0, hidden:ink.side==='共创' },
-          ink.side==='资料'?h(ChapterSources,{key:selectedChapter.id,w:world,d:chDraft,working:ink.working,pending:chDirty,busy:saving||ink.busy,commit:saveCurrent,more:ink.paneDetails,advanced:
+          ink.side==='资料'&&!ink.working&&binding.sidebar,
+          ink.side==='资料'?h(ChapterSources,{key:selectedChapter.id,w:world,d:chDraft,working:ink.working,pending:chDirty,busy:saving||ink.busy,commit:saveReferences,more:ink.paneDetails,advanced:
         h('div', { className:'ink-advanced-meta', hidden: ink.side !== '资料' || ink.working },
         h('div', { className: 'wl-ch-meta-block' },
           h('div', { className: 'wl-ch-block-title' }, h(Icon, { name: 'compass', size: 14 }), '本章简报与文风'),
@@ -6047,12 +6681,12 @@ function StoryWorkshopPage() {
         h('div', { className: 'wl-ch-meta-block wl-ch-danger-zone' },
           h('div', { className: 'wl-ch-block-title' }, h(Icon, { name: 'alert', size: 14 }), '章节操作'),
           h('div', { className: 'wl-row', style: { gap: 6, flexWrap: 'wrap' } },
-            h(Btn, { size: 'xs', icon: 'sparkles', onClick: async () => { if (chDirty && !(await saveCurrent())) return; openModal('ai', { mode: 'story', targetSeriesId: selectedSeriesId, seriesId: selectedSeriesId, chapterId: selectedChapterId, inspirationIds: chDraft.linked }) } }, 'AI 续写本系列'),
+            h(Btn, { size: 'xs', icon: 'sparkles', onClick: () => { if (chDirty) return toast('请先明确保存或撤销本章修改，再续写系列。','info'); openModal('ai', { mode: 'story', targetSeriesId: selectedSeriesId, seriesId: selectedSeriesId, chapterId: selectedChapterId, inspirationIds: chDraft.linked }) } }, 'AI 续写本系列'),
             h(Btn, { size: 'xs', variant: 'ghost', icon: 'trash', onClick: () => confirm({ title: `删除章节《${selectedChapter.title || '未命名'}》？`, message: '这一章的正文、事件（章节专属）与连续性注记都会删除；可以先保存或导出工程备份。', danger: true, confirmLabel: '删除章节', onConfirm: async () => { try { const res = await api('chapter.delete', { worldId: world.id, id: selectedChapter.id }); applyResult(res); const next = world.chapters.filter((c) => c.seriesId === selectedChapter.seriesId && c.id !== selectedChapter.id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)); if (next[0]) openChapterNow(next[0].id); else { setSelectedChapterId(null); resetChapterDraft(null) } toast('章节已删除（Ctrl+Z 可撤回）', 'success') } catch (err) { toast(err.message, 'error') } } }) }, '删除本章'))))}):ink.paneDetails),
         ink.paneAssistant),
     )) : null
 
-  const seriesOverview = selectedSeries ? h('section', { className: 'wl-series-overview' },
+  const seriesOverview = !selectedChapter && selectedSeries ? h('section', { className: 'wl-series-overview' },
     h('div', { className: 'wl-series-overview-head' },
       h('div', { className: 'wl-detail-kicker' }, h('span', { className: 'wl-badge' }, '系列'), h(SeriesBadge, { series: selectedSeries }), selectedSeries.affectsWorld ? h('span', { className: 'wl-badge is-gold' }, '影响世界 · 同时属于故事世界') : null),
       h('h2', { className: 'wl-series-overview-title' }, selectedSeries.title),
@@ -6077,7 +6711,7 @@ function StoryWorkshopPage() {
   /* ------------------------------ lore tab ------------------------------ */
   const loreCategories = loreCategoriesFor(world).filter((c) => world.lore.some((l) => l.category === c))
   const loreItems = world.lore.filter((l) => (loreCat === 'all' || l.category === loreCat) && (!loreQuery.trim() || `${l.title} ${l.content} ${l.category} ${regionLabel(world, l.regionId)} ${(l.linkedInspirationIds || []).map((id) => (inspOf(world, id) || {}).title || '').join(' ')}`.toLowerCase().includes(loreQuery.trim().toLowerCase()))).slice().sort((a, b) => a.category.localeCompare(b.category, 'zh-CN'))
-  const loreView = h('div', { className: 'wl-lore-view' },
+  const loreView = subTab==='lore' && h('div', { className: 'wl-lore-view' },
     h('div', { className: 'wl-lore-toolbar' },
       h('div', { className: 'wl-searchbox', style: { flex: '1 1 220px', minWidth: 180 } }, h(Icon, { name: 'search', size: 14 }), h('input', { value: loreQuery, placeholder: '搜设定标题、正文、区域、灵感…', onChange: (e) => setLoreQuery(e.target.value), 'aria-label': '检索世界设定' })),
       h('div', { className: 'wl-chip-row' },
@@ -6105,8 +6739,8 @@ function StoryWorkshopPage() {
         })))
 
   /* ------------------------------ world events tab ------------------------------ */
-  const worldEvents = sortEventsChronologically(world.events.filter((e) => !e.chapterId))
-  const worldEventsView = h('div', { className: 'wl-events-view' },
+  const worldEvents = useMemo(()=>sortEventsChronologically(world.events.filter((e) => !e.chapterId)),[world.events])
+  const worldEventsView = subTab==='events' && h('div', { className: 'wl-events-view' },
     h('div', { className: 'wl-card' },
       h(SectionHead, { title: '世界事件', sub: '不属于任何章节的事件。它们同样会在世界时间轴上触发、由本地状态机按时间折叠，出现在地图与检索里；章节专属的事件请到那一章里编辑。', actions: h(Btn, { size: 'sm', variant: 'soft', icon: 'plus', onClick: () => openModal('event', { preset: { seriesId: null, chapterId: null, at: world.time.now ?? 0 } }) }, '添加世界事件') }),
       worldEvents.length === 0 ? h(InlineEmpty, null, '还没有独立于章节的世界事件。点「添加世界事件」创建一个：比如一场地震、一次政变、一条规则在某个时间点生效。') :
@@ -6121,7 +6755,7 @@ function StoryWorkshopPage() {
         }))),
     worldEvents.length ? h('p', { className: 'wl-tiny wl-dim', style: { margin: 0 } }, '提示：在事件编辑器里，可以把事件挂到某个系列的某章名下，或改回「世界事件」；章节事件在对应章节的编辑区里列出。') : null)
 
-  const timelineView = h('div', { className: 'wl-nle' },
+  const timelineView = subTab==='timeline' && h('div', { className: 'wl-nle' },
     h('div', { className: 'wl-nle-head' },
       h('div', { className: 'wl-nle-head-copy' },
         h('div', { className: 'wl-nle-title' }, h(Icon, { name: 'clock', size: 16 }), '事件时间线', h('span', { className: 'wl-badge' }, `${(world.events || []).length} 件`)),
@@ -6612,7 +7246,7 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     if (!ch || locked.current) return null
     locked.current = true; setBusy(true)
     try {
-      const stamp = expected ?? baseline.current?.updatedAt ?? ch.updatedAt
+      const stamp = expected ?? baseline.current?.updatedAt ?? ch.updatedAt ?? null
       const res = await api('chapter.save', { worldId: w.id, item: { id: ch.id, expected: stamp, ...patch } })
       if (!res?.item) throw Error('服务器未确认保存，局部输入未清除。')
       baseline.current = res.item
@@ -6623,6 +7257,10 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     finally { locked.current = false; setBusy(false) }
   }
   async function store(manuscript) {
+    if (!manuscript.remove && manuscript.mentions===undefined && manuscript.content===text) {
+      const source=working?paper:d
+      manuscript={...manuscript,mentions:loomMentionRebase(source.mentions||[],source.originText??text,text)}
+    }
     const item = await commit({ manuscript })
     if (!item) return null
     if (!manuscript.remove && working && manuscript.content === paper.text) {
@@ -6641,7 +7279,8 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     if (!ch) return
     if (mainDirty && !working) { app.toast('请先保存或导出正文和资料改动，再打开草稿。', 'error'); return }
     if (dirty && !window.confirm('放弃当前草稿尚未保存的改动？')) return
-    setPaper({ chapterId: ch.id, id: version?.id || null, text: version?.content ?? text, savedText: version?.content ?? null })
+    setPaper({ chapterId: ch.id, id: version?.id || null, text: version?.content ?? text, savedText: version?.content ?? null,
+      originText:version?.content??text,mentions:version?(version.mentions||[]):(d?.mentions||[]) })
     setName(version?.name || '')
     setCompare(null); setSide('版本')
   }
@@ -6656,7 +7295,7 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
       message: '这份草稿或历史版本将保留，同时把被替换的正文存入版本历史。',
       confirmLabel: '确认设为正文',
       onConfirm: async () => {
-        const item = await commit({ content: version.content }, { reset: true })
+        const item = await commit({ content: version.content, mentions:version.mentions||[] }, { reset: true })
         if (item) { setCompare(null); setPaper(null); app.toast('已设为正文，原正文已留存。', 'success') }
       },
     })
@@ -6729,14 +7368,16 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     h('div', { className: 'ink-tools' },
       conflict ? btn('将我的输入另存为草稿', async () => {
         if (!window.confirm('保存当前文字为独立草稿，随后加载服务器正文？未保存的章节资料不会保留。')) return
-        const item = await commit({ manuscript: { name: '冲突中保留的稿件', content: conflict.local } }, { expected: conflict.latest.updatedAt, reset: true })
+        const source=working?paper:d
+        const item = await commit({ manuscript: { name: '冲突中保留的稿件', content: conflict.local,
+          mentions:loomMentionRebase(source.mentions||[],source.originText??text,conflict.local) } }, { expected: conflict.latest.updatedAt, reset: true })
         if (item) { clear(); setSide('版本'); app.toast('本地文字已保留为草稿；服务器正文未被覆盖。', 'success') }
       }, effectiveBusy) : btn('将候选设为正文', () => promote(compare), effectiveBusy),
       btn('关闭比较', () => { setCompare(null); setConflict(null) }, effectiveBusy))) : null
 
   return { working, text, write, dirty, field, font, side, focused, progress, toolbar, modeTools, openAssistant, diff, busy:effectiveBusy, savePaper,
-    clear, handleSaveError, captureSelection,
-    paneTabs: ch && d && h('div', { className: 'ink-side-tabs', 'aria-label': '写作工具侧栏' }, ...['资料','版本'].map(t => btn(side===t?'返回共创':t, () => setSide(side===t?'共创':t), false, side === t))),
+    clear, handleSaveError, captureSelection, openSources:()=>{setSide('资料');focus(false)},
+    paneTabs: ch && d && h('div', { className: 'ink-side-tabs', 'aria-label': '写作工具侧栏',role:'group' }, ...['共创','资料','版本'].map(t => btn(t, () => setSide(t), false, side === t))),
     paneDetails: side === '资料' ? referencePane : side === '版本' ? versionPane : null,
     paneAssistant: ch && d && h('div', { className:'ink-sidebar-co', hidden: side !== '共创' },
       h(InkAssistant, { key:ch.id, chapter:ch, field, text, write, store, w, d, working, takeSelection: () => selection.current, selectionNonce, open:side==='共创' })),
@@ -7389,7 +8030,7 @@ function ChapterSources({w,d,working,commit,pending,busy,advanced,more}){
  h('p',null,'登场人物'),w.characters.map(c=>{const a=extras.characters||d.characters;return h('label',{className:'source-line',key:c.id},h('input',{type:'checkbox',checked:a.includes(c.id),onChange:e=>E({...extras,characters:e.target.checked?[...a,c.id]:a.filter(i=>i!==c.id)})}),c.name)})):
  h(React.Fragment,null,h('p',null,d.title+' · '+ids.length+' 条灵感'),picked.map(x=>h('div',{key:x.id,className:'source-line'},x.title)),h('p',null,'解除 '+d.linked.filter(i=>!ids.includes(i)).length+' 处引用，保留灵感原文。'),
  h('p',null,'地点 · '+(w.regions.find(r=>r.id===(extras.regionId??d.regionId))?.name||'未指定')),h('p',null,'人物 · '+(w.characters.filter(c=>(extras.characters||d.characters).includes(c.id)).map(c=>c.name).join('、')||'未指定')),
- pending?h('strong',null,'确认会同时保存本章尚未保存的正文和资料。'):null),
+ pending?h('strong',null,'仅保存本次引用和所选资料。正文及人物提及仍需单独保存。'):null),
  h('div',{className:'source-foot'},btn(step===1?'取消':'上一步',()=>S(step-1),saving),btn(step===3?'确认并保存':step===2?'继续 / 跳过':'下一步 · '+ids.length,step===3?save:()=>S(step+1),saving||busy||(!ids.length&&!d.linked.length),true))))
 }
 
@@ -7677,7 +8318,7 @@ function ReviewModal({ chapterId, onClose }) {
         setAdopting(true)
         try {
           const res = await api('chapter.applyRevision', {
-            worldId: world.id, chapterId, revisedContent: candidate.revisedContent,
+            worldId: world.id, chapterId, expected: pipeline?.expected ?? revision?.expected, revisedContent: candidate.revisedContent,
             resolvedObservationIds: candidate.resolvedObservationIds || selected, remainingObservations: candidate.remainingObservations || [],
             changeSummary: candidate.changeSummary || '',
           })
@@ -8411,9 +9052,9 @@ function WorldLoomApp() {
   const closeModal = useCallback(() => setModal(null), [])
   const setStageMode = useCallback((v) => { setStageModeState(v); savePrefs({ stageMode: v }) }, [])
   const setLeaveGuard = useCallback((fn) => { guardRef.current = typeof fn === 'function' ? fn : null }, [])
-  const setTab = useCallback((v) => {
-    if (v === tabStateRef.current) return
-    const proceed = () => { guardRef.current = null; setTabState(v); savePrefs({ tab: v }) }
+  const setTab = useCallback((v, onProceed) => {
+    if (v === tabStateRef.current) { onProceed?.(); return }
+    const proceed = () => { guardRef.current = null; onProceed?.(); setTabState(v); savePrefs({ tab: v }) }
     const guard = guardRef.current
     const g = guard ? guard() : null
     if (g) {
@@ -8579,12 +9220,13 @@ function WorldLoomApp() {
       if(id&&(!back||memory.returnId!==id))Object.assign(memory,{returnId:null,picked:id,query:'',type:'all',status:'all',shelf:'all',onlyAnchors:false,mode:'cards',reveal:true})
       setTab('inspirations')
     },
-    openMapRecord(kind,id){
+    openMapRecord(kind,id,returnChapter=null){
       const target={chapter:'chapterId',region:'regionId',route:'routeId',inspiration:'inspirationId',character:'characterId'}[kind]
       if(!target||!id)return
-      setStageMode(kind==='character'?'people':'map')
-      setStageRequest({[target]:id,focus:true,returnChapter:kind==='chapter'?id:null,nonce:Date.now()})
-      setTab('stage')
+      setTab('stage',()=>{
+        setStageMode(kind==='character'?'people':'map')
+        setStageRequest({[target]:id,focus:true,returnChapter:kind==='chapter'?id:returnChapter,nonce:Date.now()})
+      })
     },
     state: store, world, analysis: currentAnalysis, loading, toast, confirm: askConfirm, openModal, closeModal, applyResult,
     refresh, setTab, stageMode, setStageMode, stageRequest, setStageRequest, openInWorkshop, workshopFocus, setWorkshopFocus, setLeaveGuard,
@@ -8694,6 +9336,21 @@ function showAppReady(store, loading, fatal) { return !(loading && !store) && !(
 
 /* ---- 08b-pages.js ---- */
 const LOOM_PAGES_CSS=`
+/* P1 · Manuscript connections stay in the paper's existing palette. */
+.wl-root .mention-menu,.wl-root .mention-bar,.wl-root .mention-side{color:var(--ink-text);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.wl-root .mention-menu{display:grid;position:fixed;z-index:2000;max-height:85vh;overflow:auto;background:var(--ink-paper);border:1px solid var(--ink-rule);border-radius:7px;box-shadow:0 5px 18px #06321c1c;padding:6px;width:min(262px,94vw)}
+.wl-root .mention-menu>.mention-row,.wl-root .mention-side,.wl-root .mention-bar{border-bottom:1px solid var(--ink-rule);padding-bottom:8px}
+.wl-root .mention-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.wl-root .mention-menu>.mention-row{gap:0;margin-bottom:5px}
+.wl-root .mention-bar{background:var(--ink-panel);padding:9px 14px;overflow:auto;max-height:42%;flex:none;display:grid;gap:5px}
+.wl-root .mention-bar input,.wl-root .mention-bar select{font:inherit;font-size:13px;color:var(--ink-text);background:var(--ink-paper);border:1px solid var(--ink-rule);border-radius:5px;min-width:0;width:134px;flex:1 1 128px;padding:5px}
+.wl-root .mention-bar .ink-button[aria-pressed=true],.wl-root .mention-chip.picked{background:var(--ink-active);color:var(--ink-green)}
+.wl-root .mention-bar .mention-row small,.wl-root .mention-side .mention-row b{flex:1}
+.wl-root .mention-coords{display:flex;align-items:center;gap:5px;flex-wrap:wrap;border:1px solid var(--ink-rule);border-radius:6px;padding:5px;background:var(--ink-paper)}
+.wl-root .mention-chip{display:inline-flex;align-items:center;border:1px solid var(--ink-rule);border-radius:6px}
+.wl-root .mention-entry{padding:5px 0;border-top:1px solid var(--ink-rule)}
+.wl-root .mention-side small,.wl-root .mention-bar small{color:#50665c;font-size:12px}
+.wl-root .mention-bar :focus-visible,.wl-root .mention-coords:focus-visible{outline:2px solid var(--ink-green);outline-offset:1px}
 .wl-root .wl-main>.loom-library{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:12px 18px 14px;background:#fbfaf6}
 .wl-root .loom-library .wl-lib-header{padding:0 0 10px;flex:none;align-items:center}
 .wl-root .loom-library .wl-lib-header h2{margin:0;font:600 22px/1.4 SimSun,serif}
@@ -8792,6 +9449,51 @@ const LOOM_PAGES_CSS=`
 .loom-pick-list button:hover{background:#edf3ec}
 .loom-pick-list small{display:block;color:#65756c;margin-top:4px}
 @container wl-main (max-width:900px){.loom-map-tools small{display:none}}
+.wl-root details>summary{list-style:none;cursor:pointer}
+.wl-root details>summary::-webkit-details-marker{display:none}
+.wl-root details:not(.ink-chapter-extra)>summary::after{content:'展开';line-height:1.6;font-size:12px;font-weight:600;display:inline-flex;margin-inline-start:9px;color:var(--wl-accent);white-space:nowrap}
+.wl-root details[open]:not(.ink-chapter-extra)>summary::after{content:'收起'}
+.wl-root details>summary:focus-visible,.wl-root .ink-side-tabs .ink-button:focus-visible{outline:2px solid var(--wl-accent);outline-offset:-2px}
+.wl-root .wl-tree-caret,.wl-root .wl-tree-caret-spacer{width:32px;font-size:11px;color:var(--wl-accent);white-space:nowrap}
+.wl-root .wl-stage-toggle-label{font-size:11px;color:var(--wl-accent);white-space:nowrap}
+.wl-root .ink-workshop-shell .ink-assistant-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:10px 12px;background:var(--ink-panel);flex:none}
+.wl-root .ink-workshop-shell .ink-assistant-top .ink-side-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px;border:1px solid var(--ink-rule);border-radius:9px;background:var(--ink-paper)}
+.wl-root .ink-assistant-top .ink-side-tabs .ink-button{font-size:14px;min-width:0;white-space:nowrap;padding:4px;font-weight:600;min-height:36px;justify-content:center;color:var(--ink-green)}
+.wl-root .ink-assistant-top .ink-side-tabs .ink-button[aria-pressed=true]{color:#fff;background:var(--ink-green)}
+.wl-root .ink-assistant-top .ink-side-tabs .ink-button[aria-pressed=true]:focus-visible{outline-color:white;outline-offset:-4px}
+.wl-root .ink-side-tools{display:flex;gap:3px;align-items:center}
+.wl-root .ink-assistant-top .ink-gallery-tool{white-space:nowrap;font-size:13px;font-weight:600;border:1px solid #c8d7ce;color:var(--ink-green);padding:5px 8px;height:36px;background:var(--ink-paper)}
+.wl-root .ink-assistant-top .ink-gallery-tool:hover{background:var(--ink-active)}
+.wl-root .ink-workshop-shell .ink-desk .ink-paper-scroll textarea.wl-ch-content{border:0;resize:none;outline:none;box-shadow:none;caret-color:var(--ink-green);field-sizing:content}
+.wl-root .wl-ch-main:has(.wl-ch-content:focus-visible) .ink-manuscript-mode .ink-button[aria-pressed=true]{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
+@media(forced-colors:active){.wl-root .ink-workshop-shell .ink-desk .ink-paper-scroll textarea.wl-ch-content:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
+.wl-root .ink-paper-scroll .ink-chapter-extra{margin:20px auto 0;padding:0;border:0}
+.wl-root .ink-chapter-extra>summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-height:44px;background:var(--ink-panel);color:var(--ink-text);padding:8px 12px;border-radius:7px;font-size:14px;font-weight:600}
+.wl-root .ink-event-total{font-size:12px;color:var(--ink-muted);font-weight:400}
+.wl-root .ink-toggle-open,.wl-root .ink-toggle-close{margin-left:auto;background:var(--ink-active);padding:5px 12px;color:var(--ink-green);border-radius:6px;font-size:13px}
+.wl-root .ink-chapter-extra:not([open]) .ink-toggle-close,.wl-root .ink-chapter-extra[open] .ink-toggle-open{display:none}
+.wl-root .ink-workshop-shell .mention-side{padding:16px;display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.wl-root .mention-heading,.wl-root .mention-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wl-root .mention-heading h3,.wl-root .ink-workshop-shell .v-sources h3{font-size:16px;margin:0}
+.wl-root .mention-side .ink-button{font-size:13px;color:var(--ink-green);padding:6px 8px;align-self:flex-start}
+.wl-root .mention-side .ink-primary{color:white;padding:7px 12px}
+.wl-root .mention-side>.mention-row{gap:6px}
+.wl-root .mention-side summary,.wl-root .ink-workshop-shell .v-sources summary{display:flex;justify-content:space-between;gap:4px;color:var(--ink-green);padding:7px 0;font-size:13px;align-items:center}
+.wl-root .mention-hotkeys{margin-top:2px;border-top:1px solid var(--ink-rule);padding-top:6px}
+.wl-root .mention-hotkeys label{display:flex;gap:8px;align-items:center;justify-content:space-between;width:100%;font-size:13px}
+.wl-root .mention-hotkeys select{font:inherit;padding:4px 8px;border-radius:5px;background:var(--ink-paper);border:1px solid var(--ink-rule);min-width:128px}
+.wl-root .mention-results{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.wl-root .mention-group{border-top:1px solid var(--ink-rule);padding-top:10px}
+.wl-root .mention-group .mention-stage-link{margin-top:5px;background:var(--ink-active);font-size:12px;padding:4px 7px}
+.wl-root .mention-group-head strong{font-size:15px}
+.wl-root .mention-group-head small{white-space:nowrap}
+.wl-root .mention-entry{padding:10px 0}
+.wl-root .mention-entry .mention-row{gap:6px}
+.wl-root .mention-entry .ink-button{font-size:12px;padding:4px}
+.wl-root .mention-entry input{accent-color:var(--ink-green)}
+.wl-root .mention-entry>small{display:block;margin-top:5px;line-height:1.75}
+.wl-root .ink-workshop-shell .v-sources{padding:16px;gap:11px}
+.wl-root .ink-workshop-shell .v-sources .source-line{font-size:13px;padding:8px 10px}
 `
 
 /* ---- 09-main.js ---- */

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { SCHEMA_VERSION } from './constants.js'
 import { nowIso, uid } from './factories.js'
 import { migrateState } from './migrate.js'
+import { validateWorldMentions } from './mentions.js'
 import { createInitialState } from './sample.js'
 
 const MAX_UNDO = 60
@@ -88,6 +89,7 @@ export class WorldStore {
       const migrated = migrateState(data)
       if (migrated && migrated !== data) this.migratedFrom = true
       const out = migrated || data
+      for (const world of out.worlds) validateWorldMentions(world)
       if (!out.activeWorldId || !out.worlds.some((w) => w.id === out.activeWorldId)) out.activeWorldId = out.worlds[0]?.id || null
       out.schemaVersion = SCHEMA_VERSION
       return out
@@ -202,6 +204,7 @@ export class WorldStore {
   doUndo() {
     if (!this.undoStack.length) throw new Error('没有可以撤回的步骤。')
     const entry = this.undoStack.pop()
+    for (const world of entry.state.worlds) validateWorldMentions(world)
     this.redoStack.push({ id: uid('redo'), at: nowIso(), label: entry.label, state: structuredClone(this.state) })
     if (this.redoStack.length > MAX_UNDO) this.redoStack.splice(0, this.redoStack.length - MAX_UNDO)
     this.state = refreshRestoredRevisions(structuredClone(entry.state), this.state)
@@ -214,6 +217,7 @@ export class WorldStore {
   doRedo() {
     if (!this.redoStack.length) throw new Error('没有可以重做的步骤。')
     const entry = this.redoStack.pop()
+    for (const world of entry.state.worlds) validateWorldMentions(world)
     this.undoStack.push({ id: uid('undo'), at: nowIso(), label: entry.label, state: structuredClone(this.state) })
     if (this.undoStack.length > MAX_UNDO) this.undoStack.splice(0, this.undoStack.length - MAX_UNDO)
     this.state = refreshRestoredRevisions(structuredClone(entry.state), this.state)
@@ -253,6 +257,7 @@ export class WorldStore {
     const before = structuredClone(this.state)
     const draft = structuredClone(this.state)
     const restored = structuredClone(entry.snapshot)
+    validateWorldMentions(restored)
     restored.id = entry.worldId
     restored.updatedAt = nowIso()
     const idx = draft.worlds.findIndex((w) => w.id === entry.worldId)

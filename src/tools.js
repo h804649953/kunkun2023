@@ -4,7 +4,7 @@ import {
   SOURCE_KINDS, SPATIAL_LAYERS, STATUS_META, TIER_META, TIME_RELIABILITY, TYPE_META, TYPES,
 } from './constants.js'
 import {
-  analyzeWorld, computeState, getHighConcept, getInspirationText, regionName, snippet,
+  analyzeWorld, computeState, exportMarkdown, getHighConcept, getInspirationText, regionName, snippet,
 } from './engine.js'
 import { requireWorld } from './core.js'
 
@@ -13,7 +13,10 @@ const output = {
   render: (_args, value) => [{ type: 'text', text: String(value?.text ?? '') }],
 }
 
-const asText = (value) => ({ text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) })
+// Even full-world and save responses must not expose local identity notes or their history.
+const localOnlyKeys = new Set(['mentions', 'legacyStoryFields', 'alias', 'aliases'])
+const asText = (value) => ({ text: typeof value === 'string' ? value :
+  JSON.stringify(value, (key, item) => localOnlyKeys.has(key) ? undefined : item, 2) })
 
 function names(world, ids, key = 'name') {
   return (ids || []).map((id) => world.characters.find((c) => c.id === id)?.[key] || id)
@@ -162,7 +165,8 @@ export function registerWorldLoomTools(ctx, core) {
           return asText(core.reconcilePlan({ worldId: world.id, conflictKey: args.conflictKey, note: args.note || '' }))
         }
         if (action === 'export_markdown') {
-          return asText(core.exportMarkdown({ worldId: world.id }).markdown)
+          // The local author's own file export remains unchanged.
+          return asText(exportMarkdown({ ...world, characters: world.characters.map(c => ({ ...c, alias: '' })) }))
         }
         throw new Error(`未知 action：${action}`)
       } catch (err) {
@@ -278,6 +282,9 @@ export function registerWorldLoomTools(ctx, core) {
           const [apiAction, key] = map[action]
           const value = args[key]
           if (value === undefined || value === null) throw new Error(`${action} 需要 ${key}。`)
+          if (action === 'save_chapter' && (value.mentions !== undefined || value.manuscript?.mentions !== undefined)) {
+            throw Error('请由作者在故事工坊中确认正文关联。')
+          }
           const res = await core.handle(apiAction, { worldId, [key]: value })
           const out = {}
           if (res.item) {

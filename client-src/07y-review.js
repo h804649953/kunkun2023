@@ -281,7 +281,7 @@ function ReviewModal({ chapterId, onClose }) {
         setAdopting(true)
         try {
           const res = await api('chapter.applyRevision', {
-            worldId: world.id, chapterId, revisedContent: candidate.revisedContent,
+            worldId: world.id, chapterId, expected: pipeline?.expected ?? revision?.expected, revisedContent: candidate.revisedContent,
             resolvedObservationIds: candidate.resolvedObservationIds || selected, remainingObservations: candidate.remainingObservations || [],
             changeSummary: candidate.changeSummary || '',
           })

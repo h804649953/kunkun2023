@@ -26,6 +26,6 @@ function ChapterSources({w,d,working,commit,pending,busy,advanced,more}){
  h('p',null,'登场人物'),w.characters.map(c=>{const a=extras.characters||d.characters;return h('label',{className:'source-line',key:c.id},h('input',{type:'checkbox',checked:a.includes(c.id),onChange:e=>E({...extras,characters:e.target.checked?[...a,c.id]:a.filter(i=>i!==c.id)})}),c.name)})):
  h(React.Fragment,null,h('p',null,d.title+' · '+ids.length+' 条灵感'),picked.map(x=>h('div',{key:x.id,className:'source-line'},x.title)),h('p',null,'解除 '+d.linked.filter(i=>!ids.includes(i)).length+' 处引用，保留灵感原文。'),
  h('p',null,'地点 · '+(w.regions.find(r=>r.id===(extras.regionId??d.regionId))?.name||'未指定')),h('p',null,'人物 · '+(w.characters.filter(c=>(extras.characters||d.characters).includes(c.id)).map(c=>c.name).join('、')||'未指定')),
- pending?h('strong',null,'确认会同时保存本章尚未保存的正文和资料。'):null),
+ pending?h('strong',null,'仅保存本次引用和所选资料。正文及人物提及仍需单独保存。'):null),
  h('div',{className:'source-foot'},btn(step===1?'取消':'上一步',()=>S(step-1),saving),btn(step===3?'确认并保存':step===2?'继续 / 跳过':'下一步 · '+ids.length,step===3?save:()=>S(step+1),saving||busy||(!ids.length&&!d.linked.length),true))))
 }

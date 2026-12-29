@@ -1,4 +1,19 @@
 const LOOM_PAGES_CSS=`
+/* P1 · Manuscript connections stay in the paper's existing palette. */
+.wl-root .mention-menu,.wl-root .mention-bar,.wl-root .mention-side{color:var(--ink-text);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.wl-root .mention-menu{display:grid;position:fixed;z-index:2000;max-height:85vh;overflow:auto;background:var(--ink-paper);border:1px solid var(--ink-rule);border-radius:7px;box-shadow:0 5px 18px #06321c1c;padding:6px;width:min(262px,94vw)}
+.wl-root .mention-menu>.mention-row,.wl-root .mention-side,.wl-root .mention-bar{border-bottom:1px solid var(--ink-rule);padding-bottom:8px}
+.wl-root .mention-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.wl-root .mention-menu>.mention-row{gap:0;margin-bottom:5px}
+.wl-root .mention-bar{background:var(--ink-panel);padding:9px 14px;overflow:auto;max-height:42%;flex:none;display:grid;gap:5px}
+.wl-root .mention-bar input,.wl-root .mention-bar select{font:inherit;font-size:13px;color:var(--ink-text);background:var(--ink-paper);border:1px solid var(--ink-rule);border-radius:5px;min-width:0;width:134px;flex:1 1 128px;padding:5px}
+.wl-root .mention-bar .ink-button[aria-pressed=true],.wl-root .mention-chip.picked{background:var(--ink-active);color:var(--ink-green)}
+.wl-root .mention-bar .mention-row small,.wl-root .mention-side .mention-row b{flex:1}
+.wl-root .mention-coords{display:flex;align-items:center;gap:5px;flex-wrap:wrap;border:1px solid var(--ink-rule);border-radius:6px;padding:5px;background:var(--ink-paper)}
+.wl-root .mention-chip{display:inline-flex;align-items:center;border:1px solid var(--ink-rule);border-radius:6px}
+.wl-root .mention-entry{padding:5px 0;border-top:1px solid var(--ink-rule)}
+.wl-root .mention-side small,.wl-root .mention-bar small{color:#50665c;font-size:12px}
+.wl-root .mention-bar :focus-visible,.wl-root .mention-coords:focus-visible{outline:2px solid var(--ink-green);outline-offset:1px}
 .wl-root .wl-main>.loom-library{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:12px 18px 14px;background:#fbfaf6}
 .wl-root .loom-library .wl-lib-header{padding:0 0 10px;flex:none;align-items:center}
 .wl-root .loom-library .wl-lib-header h2{margin:0;font:600 22px/1.4 SimSun,serif}
@@ -97,4 +112,49 @@ const LOOM_PAGES_CSS=`
 .loom-pick-list button:hover{background:#edf3ec}
 .loom-pick-list small{display:block;color:#65756c;margin-top:4px}
 @container wl-main (max-width:900px){.loom-map-tools small{display:none}}
+.wl-root details>summary{list-style:none;cursor:pointer}
+.wl-root details>summary::-webkit-details-marker{display:none}
+.wl-root details:not(.ink-chapter-extra)>summary::after{content:'展开';line-height:1.6;font-size:12px;font-weight:600;display:inline-flex;margin-inline-start:9px;color:var(--wl-accent);white-space:nowrap}
+.wl-root details[open]:not(.ink-chapter-extra)>summary::after{content:'收起'}
+.wl-root details>summary:focus-visible,.wl-root .ink-side-tabs .ink-button:focus-visible{outline:2px solid var(--wl-accent);outline-offset:-2px}
+.wl-root .wl-tree-caret,.wl-root .wl-tree-caret-spacer{width:32px;font-size:11px;color:var(--wl-accent);white-space:nowrap}
+.wl-root .wl-stage-toggle-label{font-size:11px;color:var(--wl-accent);white-space:nowrap}
+.wl-root .ink-workshop-shell .ink-assistant-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:10px 12px;background:var(--ink-panel);flex:none}
+.wl-root .ink-workshop-shell .ink-assistant-top .ink-side-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px;border:1px solid var(--ink-rule);border-radius:9px;background:var(--ink-paper)}
+.wl-root .ink-assistant-top .ink-side-tabs .ink-button{font-size:14px;min-width:0;white-space:nowrap;padding:4px;font-weight:600;min-height:36px;justify-content:center;color:var(--ink-green)}
+.wl-root .ink-assistant-top .ink-side-tabs .ink-button[aria-pressed=true]{color:#fff;background:var(--ink-green)}
+.wl-root .ink-assistant-top .ink-side-tabs .ink-button[aria-pressed=true]:focus-visible{outline-color:white;outline-offset:-4px}
+.wl-root .ink-side-tools{display:flex;gap:3px;align-items:center}
+.wl-root .ink-assistant-top .ink-gallery-tool{white-space:nowrap;font-size:13px;font-weight:600;border:1px solid #c8d7ce;color:var(--ink-green);padding:5px 8px;height:36px;background:var(--ink-paper)}
+.wl-root .ink-assistant-top .ink-gallery-tool:hover{background:var(--ink-active)}
+.wl-root .ink-workshop-shell .ink-desk .ink-paper-scroll textarea.wl-ch-content{border:0;resize:none;outline:none;box-shadow:none;caret-color:var(--ink-green);field-sizing:content}
+.wl-root .wl-ch-main:has(.wl-ch-content:focus-visible) .ink-manuscript-mode .ink-button[aria-pressed=true]{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
+@media(forced-colors:active){.wl-root .ink-workshop-shell .ink-desk .ink-paper-scroll textarea.wl-ch-content:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
+.wl-root .ink-paper-scroll .ink-chapter-extra{margin:20px auto 0;padding:0;border:0}
+.wl-root .ink-chapter-extra>summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-height:44px;background:var(--ink-panel);color:var(--ink-text);padding:8px 12px;border-radius:7px;font-size:14px;font-weight:600}
+.wl-root .ink-event-total{font-size:12px;color:var(--ink-muted);font-weight:400}
+.wl-root .ink-toggle-open,.wl-root .ink-toggle-close{margin-left:auto;background:var(--ink-active);padding:5px 12px;color:var(--ink-green);border-radius:6px;font-size:13px}
+.wl-root .ink-chapter-extra:not([open]) .ink-toggle-close,.wl-root .ink-chapter-extra[open] .ink-toggle-open{display:none}
+.wl-root .ink-workshop-shell .mention-side{padding:16px;display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.wl-root .mention-heading,.wl-root .mention-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wl-root .mention-heading h3,.wl-root .ink-workshop-shell .v-sources h3{font-size:16px;margin:0}
+.wl-root .mention-side .ink-button{font-size:13px;color:var(--ink-green);padding:6px 8px;align-self:flex-start}
+.wl-root .mention-side .ink-primary{color:white;padding:7px 12px}
+.wl-root .mention-side>.mention-row{gap:6px}
+.wl-root .mention-side summary,.wl-root .ink-workshop-shell .v-sources summary{display:flex;justify-content:space-between;gap:4px;color:var(--ink-green);padding:7px 0;font-size:13px;align-items:center}
+.wl-root .mention-hotkeys{margin-top:2px;border-top:1px solid var(--ink-rule);padding-top:6px}
+.wl-root .mention-hotkeys label{display:flex;gap:8px;align-items:center;justify-content:space-between;width:100%;font-size:13px}
+.wl-root .mention-hotkeys select{font:inherit;padding:4px 8px;border-radius:5px;background:var(--ink-paper);border:1px solid var(--ink-rule);min-width:128px}
+.wl-root .mention-results{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.wl-root .mention-group{border-top:1px solid var(--ink-rule);padding-top:10px}
+.wl-root .mention-group .mention-stage-link{margin-top:5px;background:var(--ink-active);font-size:12px;padding:4px 7px}
+.wl-root .mention-group-head strong{font-size:15px}
+.wl-root .mention-group-head small{white-space:nowrap}
+.wl-root .mention-entry{padding:10px 0}
+.wl-root .mention-entry .mention-row{gap:6px}
+.wl-root .mention-entry .ink-button{font-size:12px;padding:4px}
+.wl-root .mention-entry input{accent-color:var(--ink-green)}
+.wl-root .mention-entry>small{display:block;margin-top:5px;line-height:1.75}
+.wl-root .ink-workshop-shell .v-sources{padding:16px;gap:11px}
+.wl-root .ink-workshop-shell .v-sources .source-line{font-size:13px;padding:8px 10px}
 `

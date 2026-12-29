@@ -7,6 +7,9 @@ const srcDir = path.join(root, 'client-src')
 // V6 uses native layered Stage. Keep the retired scene sources out of the runtime bundle.
 const retiredScene = new Set(['06a-terrain-placement.js','06b-scenes.js'])
 const files = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js') && !retiredScene.has(f)).sort()
+for (const name of ['07-mention-engine.js','07-mention-ui.js']) {
+  if (!files.includes(name) || files.indexOf(name) >= files.indexOf('07-stories.js')) throw Error('Missing or misordered workshop dependency: '+name)
+}
 const parts = files.map((f) => `/* ---- ${f} ---- */\n${fs.readFileSync(path.join(srcDir, f), 'utf8')}`)
 const banner = `/* 织境 World Loom — browser half. Built from client-src/*.js by scripts/build-client.mjs. Do not edit client.js directly. */
 window.__ModuleLoader__.load({

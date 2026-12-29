@@ -668,7 +668,7 @@ function StagePage() {
   const sec = (id, title, count, body, actions, icon) => h('section', { key: id, className: cls('wl-side-section', openSections[id] ? 'is-open' : 'is-collapsed') },
     h('div', { className: 'wl-side-section-head' },
       h('button', { type: 'button', className: 'wl-side-toggle', 'aria-expanded': !!openSections[id], onClick: () => toggleSection(id), title: openSections[id] ? '折叠' : '展开' },
-        h(Icon, { name: openSections[id] ? 'chevronDown' : 'chevronRight', size: 13 }),
+        h('span',{className:'wl-stage-toggle-label'},openSections[id]?'收起':'展开'),
         icon ? h(Icon, { name: icon, size: 13, className: 'wl-side-sec-icon' }) : null,
         h('span', { className: 'wl-side-section-title' }, title),
         count !== undefined && count !== null ? h('span', { className: 'wl-side-section-count' }, count) : null),
@@ -772,7 +772,7 @@ function StagePage() {
       : chapterNodes) : null
     return h('div', { key: s.id, className: 'wl-series-group' },
       h('div', { className: 'wl-series-head' },
-        h('button', { type: 'button', className: 'wl-tree-caret', title: collapsed ? '展开章节' : '折叠章节', 'aria-expanded': !collapsed, onClick: () => toggleSeriesCollapse(s.id) }, h(Icon, { name: collapsed ? 'chevronRight' : 'chevronDown', size: 12 })),
+        h('button', { type: 'button', className: 'wl-tree-caret', 'aria-label': collapsed ? '展开章节' : '折叠章节', title: collapsed ? '展开章节' : '折叠章节', 'aria-expanded': !collapsed, onClick: () => toggleSeriesCollapse(s.id) }, collapsed?'展开':'收起'),
         h('button', { type: 'button', className: cls('wl-side-row-main', selectedSeriesId === s.id && 'is-active'), onClick: () => changeTimelineTarget(s.id), title: `切到这个系列的时间轴（${tl ? tl.unit : ''}）` },
           h(IconTile, { world, iconId: resolveIcon(world, 'series', s), size: 20, accent: s.color || '#3b6ea5' }),
           h('span', { className: 'wl-side-row-name' }, s.title),
@@ -795,7 +795,7 @@ function StagePage() {
     ? h('div', { className: 'wl-side-empty' }, '当前层还没有区域。点「+」创建大陆、国家、城市、街区、地标或自然地理。')
     : h('div', { className: 'wl-region-tree' }, regionRows.map(({ r, depth, kids, pins, collapsed }) => h('div', { key: r.id, className: cls('wl-tree-row', selected && selected.kind === 'region' && selected.id === r.id && 'is-active') },
       h('div', { className: 'wl-tree-lead', style: { paddingLeft: depth * 12 } },
-        kids ? h('button', { type: 'button', className: 'wl-tree-caret', title: collapsed ? '展开子区域' : '折叠子区域', 'aria-expanded': !collapsed, onClick: (e) => { e.stopPropagation(); toggleRegionCollapse(r.id) } }, h(Icon, { name: collapsed ? 'chevronRight' : 'chevronDown', size: 11 })) : h('span', { className: 'wl-tree-caret-spacer' }),
+        kids ? h('button', { type: 'button', className: 'wl-tree-caret', 'aria-label': collapsed ? '展开子区域' : '折叠子区域', title: collapsed ? '展开子区域' : '折叠子区域', 'aria-expanded': !collapsed, onClick: (e) => { e.stopPropagation(); toggleRegionCollapse(r.id) } }, collapsed?'展开':'收起') : h('span', { className: 'wl-tree-caret-spacer' }),
         h('button', { type: 'button', className: 'wl-tree-main', onClick: () => focusRegion(r.id), title: `${r.name} · ${r.kind === 'nature' ? (T.natureTypes[r.natureType] || '自然地理') : T.regionKinds[r.kind]}${r.notes ? ` · ${r.notes}` : ''}` },
           h(IconTile, { world, iconId: resolveIcon(world, 'region', r), size: 20, accent: regionColor(r) }),
           h('span', { className: 'wl-tree-name' }, r.name),

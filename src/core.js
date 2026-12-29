@@ -28,6 +28,21 @@ import {
 import { analyzeStyleText } from './style.js'
 import { createSampleWorld } from './sample.js'
 import { WorldStore } from './store.js'
+import { chapterMentions, detachCharacter, invalidateAnchors, validateWorldMentions } from './mentions.js'
+
+const nextStamp = previous => new Date(Math.max(Date.now(), (Date.parse(previous) || 0) + 1)).toISOString()
+function assertChapterVersion(chapter, expected) {
+  if (!chapter || expected === undefined || (chapter.updatedAt ?? null) !== expected) {
+    throw Error('版本冲突，保留了当前输入。请比较最新正文。')
+  }
+}
+
+function captureManuscript(chapter) {
+  ;(chapter.manuscripts ??= []).unshift({
+    id:uid('version'), name:'历史正文', source:'正文', at:nowIso(), content:chapter.content,
+    mentions:structuredClone(chapter.mentions ?? []),
+  })
+}
 
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const arr = (v) => (Array.isArray(v) ? v : [])
@@ -128,6 +143,15 @@ export class WorldLoomCore {
     this.getDefaultModel = getDefaultModel
     this.threadsFile = path.join(base, 'ai-threads.json')
     this.threads = this.loadThreads()
+    // Compatibility for pre-P1 clients which adopt an unmodified model response without a stamp.
+    this.latestRevision = new Map()
+  }
+
+  rememberRevision(worldId, chapterId, expected, text) {
+    const key = JSON.stringify([worldId, chapterId])
+    this.latestRevision.delete(key)
+    this.latestRevision.set(key, { expected, text })
+    if (this.latestRevision.size > 16) this.latestRevision.delete(this.latestRevision.keys().next().value)
   }
 
   loadThreads() {
@@ -244,9 +268,19 @@ export class WorldLoomCore {
   }
 
   sanitizeImportedWorld(raw) {
-    let src = raw && typeof raw === 'object' ? (raw.worlds ? raw.worlds[0] : raw) : null
-    if (!src) throw new Error('导入内容不是有效的世界数据。')
+    if (raw?.format === 'loom-portable' && Object.keys(raw.images || {}).length) {
+      throw Error('含图片的工程包请在织境界面导入，以便同时恢复图片。')
+    }
+    if (raw?.worlds && (!Array.isArray(raw.worlds) || raw.worlds.length !== 1)) throw Error('请一次选择一个世界，避免丢失其它作品。')
+    let src = raw?.worlds?.[0] ?? raw?.world ?? raw
+    if (!src || typeof src !== 'object' || !['inspirations','stories','chapters','series'].some(k => Array.isArray(src[k]))) {
+      throw new Error('导入内容不是有效的世界数据。')
+    }
     const srcVersion = Number(src.schemaVersion) || 1
+    if (srcVersion > SCHEMA_VERSION) throw Error('此工程来自更新版本，请升级织境后再导入。')
+    if (Array.isArray(src.chapters) && src.chapters.length && (!Array.isArray(src.series) || Array.isArray(src.stories))) {
+      throw Error('章节与系列结构不完整或混有旧故事，无法无损导入。')
+    }
     if (srcVersion < SCHEMA_VERSION || Array.isArray(src.stories)) src = migrateWorld(src, srcVersion)
     const world = ensureWorldShape(JSON.parse(JSON.stringify(src)))
     world.id = uid('world'); world.schemaVersion = SCHEMA_VERSION; world.isSample = false
@@ -293,6 +327,7 @@ export class WorldLoomCore {
       continuityNotes: arr(s.continuityNotes), styleRefId: styleIds.has(s.styleRefId) ? s.styleRefId : null,
     }))
     const serIds = new Set(world.series.map((s) => s.id))
+    if (world.chapters.some(c => !c?.id || !serIds.has(c.seriesId))) throw Error('存在缺少编号或所属系列的章节，无法无损导入。')
     world.chapters = arr(world.chapters).filter((c) => c && c.seriesId && serIds.has(c.seriesId)).map((c, idx) => ({
       ...createDefaultChapter(), ...c, title: str(c.title) || '未命名章节', summary: str(c.summary), content: str(c.content), order: num(c.order, idx),
       povCharacterId: chIds.has(c.povCharacterId) ? c.povCharacterId : null, regionId: regionIds.has(c.regionId) ? c.regionId : null, layerId: layerIds.has(c.layerId) ? c.layerId : '',
@@ -316,14 +351,13 @@ export class WorldLoomCore {
     world.layers = world.layers.map((l) => ({ ...l, scopeRegionId: regionIds.has(l.scopeRegionId) ? l.scopeRegionId : null }))
     world.resolutions = arr(world.resolutions).filter((r) => r && r.key)
     world.ignored = cleanStrings(world.ignored)
+    validateWorldMentions(world)
     return world
   }
 
   importWorld({ world } = {}) {
-    const payload = world?.worlds ? world.worlds[0] : world
-    if (!payload || typeof payload !== 'object') throw new Error('导入内容不是有效的世界数据。')
     return this.mutate((state) => {
-      const imported = this.sanitizeImportedWorld(payload)
+      const imported = this.sanitizeImportedWorld(world)
       state.worlds.push(imported); state.activeWorldId = imported.id
       return { worldId: imported.id }
     }, '导入世界')
@@ -486,7 +520,11 @@ export class WorldLoomCore {
       const w = requireWorld(state, worldId)
       w.characters = w.characters.filter((c) => c.id !== id)
       w.relations = w.relations.filter((r) => r.from !== id && r.to !== id)
-      for (const c of w.chapters) { c.characterIds = arr(c.characterIds).filter((x) => x !== id); if (c.povCharacterId === id) c.povCharacterId = null }
+      for (const c of w.chapters) {
+        if (detachCharacter(c, id) || c.povCharacterId === id || arr(c.characterIds).includes(id)) c.updatedAt = nextStamp(c.updatedAt)
+        c.characterIds = arr(c.characterIds).filter((x) => x !== id)
+        if (c.povCharacterId === id) c.povCharacterId = null
+      }
       for (const s of w.series) if (s.povCharacterId === id) s.povCharacterId = null
       for (const e of w.events) { e.participantIds = arr(e.participantIds).filter((x) => x !== id); e.effects = arr(e.effects).filter((ef) => ef.characterId !== id && ef.from !== id && ef.to !== id) }
       return { deleted: id }
@@ -815,6 +853,11 @@ export class WorldLoomCore {
     if (p.order !== undefined) next.order = num(p.order, old.order ?? 0)
     if (p.title !== undefined) next.title = str(p.title).trim() || `第 ${(Number(next.order) || 0) + 1} 章`
     if (p.content !== undefined) next.content = str(p.content)
+    if (p.mentions !== undefined) {
+      next.mentions = chapterMentions(p.mentions, next.content, new Set(world.characters.map(c => c.id)))
+    } else if (next.content !== old.content && old.mentions?.length) {
+      next.mentions = invalidateAnchors(old.mentions)
+    }
     if (p.summary !== undefined) next.summary = str(p.summary)
     if (p.povCharacterId !== undefined) next.povCharacterId = p.povCharacterId && idExists(world.characters, p.povCharacterId) ? p.povCharacterId : null
     if (p.regionId !== undefined) next.regionId = idExists(world.regions, p.regionId) ? p.regionId : null
@@ -840,7 +883,7 @@ export class WorldLoomCore {
     next.observations = existing ? arr(existing.observations) : []
     next.lastReview = existing ? (existing.lastReview || null) : null
     next.title = str(next.title).trim() || `第 ${(Number(next.order) || 0) + 1} 章`
-    next.id = next.id || uid('chp'); next.createdAt = existing?.createdAt || nowIso(); next.updatedAt = nowIso()
+    next.id = next.id || uid('chp'); next.createdAt = existing?.createdAt || nowIso(); next.updatedAt = nextStamp(existing?.updatedAt)
     return next
   }
   saveChapter({ worldId, item = {} } = {}) {
@@ -853,10 +896,13 @@ export class WorldLoomCore {
       const idx = item.id ? w.chapters.findIndex((c) => c.id === item.id) : -1
       
         const current=w.chapters[idx]
-        if(item.expected!==undefined&&(!current||current.updatedAt!==item.expected))throw Error('版本冲突，保留了当前输入。请比较最新正文。')
+        if (item.id && !current) throw Error('版本冲突，章节已不存在。')
+        if (item.expected !== undefined || (current && (item.mentions !== undefined || (current.mentions?.length && item.content !== undefined)))) {
+          assertChapterVersion(current, item.expected)
+        }
         const patch = { ...item, seriesId }
         if(current&&item.content!==undefined&&current.content!==item.content){
-          ;(current.manuscripts??=[]).unshift({id:uid('version'),name:'历史正文',source:'正文',at:nowIso(),content:current.content})
+          captureManuscript(current)
         }
         if(current&&item.joinId!==undefined)current.joinId=w.chapters.some(c=>c.id===item.joinId&&c.id!==current.id)?item.joinId:null
         if(current&&item.threads!==undefined)current.threads=str(item.threads)
@@ -868,9 +914,10 @@ export class WorldLoomCore {
             const i=list.findIndex(x=>x.id===m.remove&&x.source!=='正文')
             if(i<0)throw Error('草稿不存在')
             list.splice(i,1)
-          }else list.unshift({id:uid('draft'),name:str(m.name)||'手写稿',source:m.model?'AI':'手写',model:str(m.model),at:nowIso(),content:str(m.content)})
+          }else list.unshift({id:uid('draft'),name:str(m.name)||'手写稿',source:m.model?'AI':'手写',model:str(m.model),at:nowIso(),content:str(m.content),
+            mentions:chapterMentions(m.mentions === undefined ? [] : m.mentions,str(m.content),new Set(w.characters.map(c=>c.id)))})
         }
-      if (idx >= 0) { w.chapters[idx] = this.normalizeChapter(w, patch, current); if(w.chapters[idx].updatedAt<=current.updatedAt)w.chapters[idx].updatedAt=new Date(Date.parse(current.updatedAt)+1).toISOString(); return { item: w.chapters[idx] } }
+      if (idx >= 0) { w.chapters[idx] = this.normalizeChapter(w, patch, current); return { item: w.chapters[idx] } }
       const siblings = w.chapters.filter((c) => c.seriesId === seriesId)
       if (patch.order === undefined) patch.order = siblings.reduce((m, c) => Math.max(m, Number(c.order) || 0), -1) + 1
       const created = this.normalizeChapter(w, patch, null); w.chapters.push(created); return { item: created }
@@ -1292,13 +1339,15 @@ export class WorldLoomCore {
     const ch = arr(w.chapters).find((c) => c.id === chapterId)
     if (!ch) throw new Error('找不到要审稿的章节。')
     const target = content !== undefined ? str(content) : ch.content
+    if (target !== ch.content) throw Error('版本冲突，请先保存待审正文。')
     const review = await this._reviewChapterPass(w, ch, target, signal)
     const normalized = { parsed: review.parsed, summary: review.summary, score: review.score, passed: review.passed, observations: review.observations }
-    const now = nowIso()
+    const now = nextStamp(ch.updatedAt)
     const res = this.mutate((state) => {
-      const w2 = requireWorld(state, worldId)
+      const w2 = requireWorld(state, w.id)
       const ch2 = arr(w2.chapters).find((c) => c.id === chapterId)
       if (!ch2) throw new Error('章节已不存在，审稿结果未保存。')
+      assertChapterVersion(ch2, ch.updatedAt ?? null)
       ch2.observations = normalized.observations.map((o) => ({ ...o, at: now, source: o.source || 'ai' }))
       ch2.lastReview = { at: now, summary: normalized.summary, score: normalized.score, passed: normalized.passed, provider: review.provider, model: review.model, parsed: normalized.parsed, count: ch2.observations.length, dimensions: 37 }
       ch2.updatedAt = now
@@ -1315,7 +1364,9 @@ export class WorldLoomCore {
     if (!selected.length) throw new Error('先勾选至少一条审稿观察，再让 AI 按所选问题修订。')
     if (!str(ch.content).trim()) throw new Error('章节正文为空，没有可以修订的内容。')
     const rev = await this._reviseChapterPass(w, ch, ch.content, selected, instruction, signal)
+    this.rememberRevision(w.id, chapterId, ch.updatedAt ?? null, rev.revisedContent)
     return {
+      expected: ch.updatedAt ?? null,
       chapterId, revisedContent: rev.revisedContent, changeSummary: rev.changeSummary, changedRegions: rev.changedRegions, fixedIssues: rev.fixedIssues || [], patches: rev.patches || [], unmatchedPatches: rev.unmatchedPatches || [], usedPatches: !!rev.usedPatches,
       resolvedObservationIds: selected.map((o) => o.id), provider: rev.provider, model: rev.model, parsed: rev.parsed,
     }
@@ -1329,11 +1380,12 @@ export class WorldLoomCore {
     if (!str(ch.content).trim()) throw new Error('章节正文为空，先写正文再运行审稿修订流水线。')
     const maxRounds = Math.max(1, Math.min(4, Math.round(Number(rounds) || 2)))
     const first = await this._reviewChapterPass(w, ch, ch.content, signal)
-    const now = nowIso()
+    const now = nextStamp(ch.updatedAt)
     const saved = this.mutate((state) => {
-      const w2 = requireWorld(state, worldId)
+      const w2 = requireWorld(state, w.id)
       const ch2 = arr(w2.chapters).find((c) => c.id === chapterId)
       if (!ch2) throw new Error('章节已不存在，审稿结果未保存。')
+      assertChapterVersion(ch2, ch.updatedAt ?? null)
       ch2.observations = first.observations.map((o) => ({ ...o, at: now, source: o.source || 'ai' }))
       ch2.lastReview = { at: now, summary: first.summary, score: first.score, passed: first.passed, provider: first.provider, model: first.model, parsed: first.parsed, count: ch2.observations.length, dimensions: 37 }
       ch2.updatedAt = now
@@ -1368,8 +1420,9 @@ export class WorldLoomCore {
         break
       }
     }
+    this.rememberRevision(w.id, chapterId, now, current)
     return {
-      ...saved,
+      ...saved, expected: now,
       chapterId, baselineContent: ch.content, initialReview: { parsed: first.parsed, summary: first.summary, score: first.score, passed: first.passed, observations: baselineObservations },
       rounds: roundResults, finalContent: current, changed: current !== ch.content, finalSummary: finalReview.summary, finalScore: finalReview.score, finalPassed: finalReview.passed,
       finalObservations: finalReview.observations || [], unresolvedIssueCount: issues.length, baselineIssueIds, provider: first.provider, model: first.model, error, instruction: str(instruction),
@@ -1407,14 +1460,21 @@ export class WorldLoomCore {
     return { ...res, ...normalized, provider, model, parsed: normalized.parsed }
   }
 
-  applyChapterRevision({ worldId, chapterId, revisedContent = '', resolvedObservationIds = [], remainingObservations = [], changeSummary = '' } = {}) {
+  applyChapterRevision({ worldId, chapterId, expected, revisedContent = '', resolvedObservationIds = [], remainingObservations = [], changeSummary = '' } = {}) {
     return this.mutate((state) => {
       const w = requireWorld(state, worldId)
       const ch = arr(w.chapters).find((c) => c.id === chapterId)
       if (!ch) throw new Error('章节已不存在，修订无法应用。')
       if (!str(revisedContent).trim()) throw new Error('修订稿为空，不能替换正文。')
-      ch.content = str(revisedContent)
-      const now = nowIso()
+      const candidate = this.latestRevision.get(JSON.stringify([w.id, chapterId]))
+      const stamp = expected === undefined && candidate?.text === revisedContent ? candidate.expected : expected
+      assertChapterVersion(ch, stamp)
+      if (ch.content !== revisedContent) {
+        captureManuscript(ch)
+        if (ch.mentions?.length) ch.mentions = invalidateAnchors(ch.mentions)
+        ch.content = str(revisedContent)
+      }
+      const now = nextStamp(ch.updatedAt)
       const done = new Set(arr(resolvedObservationIds))
       let nextObs = arr(ch.observations).map((o) => (done.has(o.id) ? { ...o, status: 'applied', resolvedAt: now } : o))
       if (arr(remainingObservations).length) {

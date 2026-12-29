@@ -126,6 +126,10 @@ export function migrateWorld(w, originalVersion = 1) {
       })
       out.series.push(series)
       const chapter = createDefaultChapter()
+      // Preserve legacy extensions without allowing them to overwrite chapter-only fields.
+      const known = new Set(['id','title','content','logline','regionId','linkedInspirationIds','characterIds','start','end','continuityNotes','createdAt','updatedAt','affectsWorld'])
+      const extra = Object.fromEntries(Object.entries(s).filter(([key]) => !known.has(key)))
+      if (Object.keys(extra).length) chapter.legacyStoryFields = extra
       Object.assign(chapter, {
         id: chapterId, seriesId, order: 0, title: s.title || '第 1 章', content: s.content || '', summary: s.logline || '',
         povCharacterId: arr(s.characterIds)[0] || null, regionId: s.regionId || null, layerId: '',

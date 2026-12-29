@@ -74,7 +74,7 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     if (!ch || locked.current) return null
     locked.current = true; setBusy(true)
     try {
-      const stamp = expected ?? baseline.current?.updatedAt ?? ch.updatedAt
+      const stamp = expected ?? baseline.current?.updatedAt ?? ch.updatedAt ?? null
       const res = await api('chapter.save', { worldId: w.id, item: { id: ch.id, expected: stamp, ...patch } })
       if (!res?.item) throw Error('服务器未确认保存，局部输入未清除。')
       baseline.current = res.item
@@ -85,6 +85,10 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     finally { locked.current = false; setBusy(false) }
   }
   async function store(manuscript) {
+    if (!manuscript.remove && manuscript.mentions===undefined && manuscript.content===text) {
+      const source=working?paper:d
+      manuscript={...manuscript,mentions:loomMentionRebase(source.mentions||[],source.originText??text,text)}
+    }
     const item = await commit({ manuscript })
     if (!item) return null
     if (!manuscript.remove && working && manuscript.content === paper.text) {
@@ -103,7 +107,8 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     if (!ch) return
     if (mainDirty && !working) { app.toast('请先保存或导出正文和资料改动，再打开草稿。', 'error'); return }
     if (dirty && !window.confirm('放弃当前草稿尚未保存的改动？')) return
-    setPaper({ chapterId: ch.id, id: version?.id || null, text: version?.content ?? text, savedText: version?.content ?? null })
+    setPaper({ chapterId: ch.id, id: version?.id || null, text: version?.content ?? text, savedText: version?.content ?? null,
+      originText:version?.content??text,mentions:version?(version.mentions||[]):(d?.mentions||[]) })
     setName(version?.name || '')
     setCompare(null); setSide('版本')
   }
@@ -118,7 +123,7 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
       message: '这份草稿或历史版本将保留，同时把被替换的正文存入版本历史。',
       confirmLabel: '确认设为正文',
       onConfirm: async () => {
-        const item = await commit({ content: version.content }, { reset: true })
+        const item = await commit({ content: version.content, mentions:version.mentions||[] }, { reset: true })
         if (item) { setCompare(null); setPaper(null); app.toast('已设为正文，原正文已留存。', 'success') }
       },
     })
@@ -191,14 +196,16 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     h('div', { className: 'ink-tools' },
       conflict ? btn('将我的输入另存为草稿', async () => {
         if (!window.confirm('保存当前文字为独立草稿，随后加载服务器正文？未保存的章节资料不会保留。')) return
-        const item = await commit({ manuscript: { name: '冲突中保留的稿件', content: conflict.local } }, { expected: conflict.latest.updatedAt, reset: true })
+        const source=working?paper:d
+        const item = await commit({ manuscript: { name: '冲突中保留的稿件', content: conflict.local,
+          mentions:loomMentionRebase(source.mentions||[],source.originText??text,conflict.local) } }, { expected: conflict.latest.updatedAt, reset: true })
         if (item) { clear(); setSide('版本'); app.toast('本地文字已保留为草稿；服务器正文未被覆盖。', 'success') }
       }, effectiveBusy) : btn('将候选设为正文', () => promote(compare), effectiveBusy),
       btn('关闭比较', () => { setCompare(null); setConflict(null) }, effectiveBusy))) : null
 
   return { working, text, write, dirty, field, font, side, focused, progress, toolbar, modeTools, openAssistant, diff, busy:effectiveBusy, savePaper,
-    clear, handleSaveError, captureSelection,
-    paneTabs: ch && d && h('div', { className: 'ink-side-tabs', 'aria-label': '写作工具侧栏' }, ...['资料','版本'].map(t => btn(side===t?'返回共创':t, () => setSide(side===t?'共创':t), false, side === t))),
+    clear, handleSaveError, captureSelection, openSources:()=>{setSide('资料');focus(false)},
+    paneTabs: ch && d && h('div', { className: 'ink-side-tabs', 'aria-label': '写作工具侧栏',role:'group' }, ...['共创','资料','版本'].map(t => btn(t, () => setSide(t), false, side === t))),
     paneDetails: side === '资料' ? referencePane : side === '版本' ? versionPane : null,
     paneAssistant: ch && d && h('div', { className:'ink-sidebar-co', hidden: side !== '共创' },
       h(InkAssistant, { key:ch.id, chapter:ch, field, text, write, store, w, d, working, takeSelection: () => selection.current, selectionNonce, open:side==='共创' })),

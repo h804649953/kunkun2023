@@ -344,9 +344,9 @@ function WorldLoomApp() {
   const closeModal = useCallback(() => setModal(null), [])
   const setStageMode = useCallback((v) => { setStageModeState(v); savePrefs({ stageMode: v }) }, [])
   const setLeaveGuard = useCallback((fn) => { guardRef.current = typeof fn === 'function' ? fn : null }, [])
-  const setTab = useCallback((v) => {
-    if (v === tabStateRef.current) return
-    const proceed = () => { guardRef.current = null; setTabState(v); savePrefs({ tab: v }) }
+  const setTab = useCallback((v, onProceed) => {
+    if (v === tabStateRef.current) { onProceed?.(); return }
+    const proceed = () => { guardRef.current = null; onProceed?.(); setTabState(v); savePrefs({ tab: v }) }
     const guard = guardRef.current
     const g = guard ? guard() : null
     if (g) {
@@ -512,12 +512,13 @@ function WorldLoomApp() {
       if(id&&(!back||memory.returnId!==id))Object.assign(memory,{returnId:null,picked:id,query:'',type:'all',status:'all',shelf:'all',onlyAnchors:false,mode:'cards',reveal:true})
       setTab('inspirations')
     },
-    openMapRecord(kind,id){
+    openMapRecord(kind,id,returnChapter=null){
       const target={chapter:'chapterId',region:'regionId',route:'routeId',inspiration:'inspirationId',character:'characterId'}[kind]
       if(!target||!id)return
-      setStageMode(kind==='character'?'people':'map')
-      setStageRequest({[target]:id,focus:true,returnChapter:kind==='chapter'?id:null,nonce:Date.now()})
-      setTab('stage')
+      setTab('stage',()=>{
+        setStageMode(kind==='character'?'people':'map')
+        setStageRequest({[target]:id,focus:true,returnChapter:kind==='chapter'?id:returnChapter,nonce:Date.now()})
+      })
     },
     state: store, world, analysis: currentAnalysis, loading, toast, confirm: askConfirm, openModal, closeModal, applyResult,
     refresh, setTab, stageMode, setStageMode, stageRequest, setStageRequest, openInWorkshop, workshopFocus, setWorkshopFocus, setLeaveGuard,
