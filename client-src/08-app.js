@@ -540,6 +540,7 @@ function WorldLoomApp() {
   if (modal) {
     const key = `${modal.type}:${(modal.item && modal.item.id) || modal.conflictKey || modal.targetSeriesId || modal.chapterId || modal.mode || ''}`
     if(modal.type==='guide')modalNode=h(IdeaGuide,{key,onClose:closeModal})
+    else if(modal.type==='forecast' && world?.id===modal.worldId)modalNode=h(LoomForecast,{key:key+':'+world.id,world,chapterId:modal.chapterId,history:modal.history,pending:modal.pending,onClose:closeModal})
     else if(modal.type==='gallery')modalNode=h(LoomGallery,{key,onClose:closeModal})
     else if(modal.type==='inspiration') modalNode = h(InspirationModal, { key, item: modal.item, preset: modal.preset, onClose: closeModal })
     else if (modal.type === 'series') modalNode = h(SeriesModal, { key, item: modal.item, onClose: closeModal })

@@ -53,7 +53,7 @@ function StageDetail({ selected, stateAt, t, chapterStatusMap, onPick, onClose, 
       h('div', { className: 'wl-detail-meta' },
         h('div', null, h('b', null, '身份'), [base.title, base.faction].filter(Boolean).join(' · ') || '—'),
         h('div', null, h('b', null, '此刻'), `${regionLabel(world, c.regionId)}${c.age !== null && c.lifeStatus !== 'dead' ? ` · ${c.age} 岁` : ''}${c.born ? '' : ' · 尚未出生'}`),
-        base.tags && base.tags.length ? h('div', null, h('b', null, '标签'), base.tags.join('、')) : null,
+        active.tags && active.tags.length ? h('div', null, h('b', null, '标签'), active.tags.join('、')) : null,
         base.notes ? h('div', null, h('b', null, '备注'), excerpt(base.notes, 90)) : null),
       h('div', { className: 'wl-detail-actions' },
         h(Btn, { size: 'sm', variant: 'primary', icon: 'people', onClick: () => { setStageMode('people'); onPick('character', selected.id) } }, '查看人物关系网'),
@@ -158,7 +158,7 @@ function StageDetail({ selected, stateAt, t, chapterStatusMap, onPick, onClose, 
 /* People view (radial relationship graph)                             */
 /* ------------------------------------------------------------------ */
 
-function PeopleView({ stateAt, t, selectedCharId, onSelectChar, openModal, timeLabel }) {
+function PeopleView({ stateAt, t, selectedCharId, onSelectChar, openModal, timeLabel, chapterId, seqLimit }) {
   const { world, openModal: open } = useApp()
   const [query, setQuery] = useState('')
   const chars = world.characters.map((c) => stateAt.characters[c.id] || { ...c, born: true, age: null, lifeStatus: c.lifeStatus || 'alive' })
@@ -225,7 +225,7 @@ function PeopleView({ stateAt, t, selectedCharId, onSelectChar, openModal, timeL
           active.born && active.regionId ? h(Chip, { color: '#5e93c9' }, regionLabel(world, active.regionId)) : null),
         h('div', { className: 'wl-people-sub' },
           h('span', null, [base.title, base.faction, base.alignment].filter(Boolean).join(' · ') || '还没有身份设定'),
-          base.tags && base.tags.length ? h('span', { className: 'wl-dim' }, `标签：${base.tags.join('、')}`) : null),
+          active.tags && active.tags.length ? h('span', { className: 'wl-dim' }, `标签：${active.tags.join('、')}`) : null),
         (base.linkedInspirationIds || []).length ? h('div', { className: 'wl-pick-list', style: { marginTop: 6 } },
           h('span', { className: 'wl-tiny wl-dim', style: { alignSelf: 'center' } }, '关联灵感：'),
           base.linkedInspirationIds.map((id) => { const i = inspOf(world, id); return i ? h(Chip, { key: id, color: (T.types[i.type] || {}).color, onClick: () => openModal('inspiration', { item: i }) }, i.title) : null })) : null),
@@ -233,8 +233,9 @@ function PeopleView({ stateAt, t, selectedCharId, onSelectChar, openModal, timeL
         h(Btn, { size: 'sm', icon: 'edit', onClick: () => openModal('character', { item: base }) }, '编辑角色'),
         h(Btn, { size: 'sm', icon: 'plus', onClick: () => openModal('relation', { fromId: activeId }) }, '添加关系'),
         h(Btn, { size: 'sm', variant: 'ghost', icon: 'link', onClick: () => openModal('relations', { charId: activeId }) }, '管理关系'))),
+    h(StageCharacterContext, { world, characterId: activeId, chapterId, t, seqLimit }),
     !active.born
-      ? h('div', { className: 'wl-graph-empty' }, h(EmptyState, { icon: 'clock', title: '此刻尚未出生', desc: `把下方时间轴拉到 ${base.birth ?? '出生'} ${world.time.unit} 之后，就能看到 ${active.name} 的状态与关系网。`, compact: true }))
+      ? h('div', { className: 'wl-graph-empty', style:{position:'relative',inset:'auto',flex:1,minHeight:0} }, h(EmptyState, { icon: 'clock', title: '此刻尚未出生', desc: `把下方时间轴拉到 ${base.birth ?? '出生'} ${world.time.unit} 之后，就能看到 ${active.name} 的状态与关系网。`, compact: true }))
       : h(React.Fragment, null,
         h('svg', { className: 'wl-graph-svg', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': `${active.name} 的人物关系网` },
           h('rect', { x: 0, y: 0, width: W, height: H, fill: 'var(--wl-surface2)' }),
@@ -259,7 +260,7 @@ function PeopleView({ stateAt, t, selectedCharId, onSelectChar, openModal, timeL
             h('text', { y: 52, textAnchor: 'middle', fontSize: 14.5, fontWeight: 700, fill: 'var(--wl-text)', paintOrder: 'stroke', stroke: 'var(--wl-surface2)', strokeWidth: 4, strokeLinejoin: 'round' }, active.name),
             h('text', { y: 69, textAnchor: 'middle', fontSize: 11, fill: 'var(--wl-muted)', paintOrder: 'stroke', stroke: 'var(--wl-surface2)', strokeWidth: 4, strokeLinejoin: 'round' }, `${ageText(active)} · ${regionLabel(world, active.regionId)}`)),
           M === 0 ? h('text', { x: cx, y: cy + 150, textAnchor: 'middle', fontSize: 12.5, fill: 'var(--wl-muted)' }, '此刻还没有任何人际关系') : null),
-        M === 0 ? h('div', { className: 'wl-graph-empty' }, h(EmptyState, { icon: 'link', title: '还没有关系', desc: '给这个人物加一条关系；关系会随事件与时间轴变化。', compact: true, action: h(Btn, { size: 'sm', variant: 'primary', icon: 'plus', onClick: () => openModal('relation', { fromId: activeId }) }, '添加第一条关系') })) : null,
+        M === 0 ? h('div', { className: 'wl-graph-empty', style:{position:'relative',inset:'auto',flex:1,minHeight:0} }, h(EmptyState, { icon: 'link', title: '还没有关系', desc: '给这个人物加一条关系；关系会随事件与时间轴变化。', compact: true, action: h(Btn, { size: 'sm', variant: 'primary', icon: 'plus', onClick: () => openModal('relation', { fromId: activeId }) }, '添加第一条关系') })) : null,
         h('div', { className: 'wl-graph-legend' },
           h('span', null, h(Icon, { name: 'clock', size: 11 }), timeLabel || `时间点 ${t} ${world.time.unit}`),
           Object.entries(T.relationKinds).map(([k, v]) => h('span', { key: k }, h('span', { className: 'wl-dot', style: { background: v.color } }), v.label)),
@@ -280,6 +281,7 @@ function StagePage() {
   const [selected,setSelected]=useState(()=>app.stageRequest?null:stageMemory.selected||null)
   const [pin,Pin]=useState(null),[hideSide,HideSide]=useState(false)
   const [returnChapterId,setReturnChapterId]=useState(null)
+  const [personAnchor,setPersonAnchor]=useState(null)
   const [selectedSeriesId, setSelectedSeriesId] = useState(null)
   const [activeLayerId, setActiveLayerIdState] = useState(() => {
     const saved = prefs.stageLayer
@@ -350,20 +352,56 @@ function StagePage() {
   const [eventCursor, setEventCursor] = useState(0)
   const [stageQuery, setStageQuery] = useState('')
   const [charQuery, setCharQuery] = useState('')
-  const [regionFocusId, setRegionFocusId] = useState(null)
+  const [regionFocusId, setFocusedId] = useState(null)
+  const [localTimeline, setLocalTimeline] = useState(true)
+  const setRegionFocusId = (id) => {
+    setFocusedId(id)
+    setLocalTimeline(true)
+    if (id && id !== regionFocusId) setEventBucket('all')
+  }
   const applyStageFilters = (next) => {
     setLayers(next)
     savePrefs({ stageFilters: { types: { ...next.types }, chapters: next.chapters !== false, characters: next.characters !== false, lore: next.lore !== false, routes: next.routes !== false } })
   }
 
+  const focusedRegion = regionFocusId ? regionOf(world, regionFocusId) : null
+  const timelineRegion = localTimeline && stageMode === 'map' ? focusedRegion : null
   const activeSeries = selectedSeriesId ? seriesOf(world, selectedSeriesId) : null
-  const seriesTl = activeSeries ? seriesTimeline(world, activeSeries.id) : null
-  const scopeEvents = useMemo(() => {
-    if (!selectedSeriesId) return world.events || []
-    const chSeries = new Map((world.chapters || []).map((c) => [c.id, c.seriesId]))
-    return (world.events || []).filter((e) => e.seriesId === selectedSeriesId || (e.chapterId && chSeries.get(e.chapterId) === selectedSeriesId))
-  }, [world.events, world.chapters, selectedSeriesId])
-  const scopeEventBuckets = useMemo(() => eventBucketsOf(scopeEvents), [scopeEvents])
+  const seriesTl = useMemo(() => activeSeries ? seriesTimeline(world, activeSeries.id) : null, [world, activeSeries])
+  const areaIndex = useMemo(() => {
+    if (!focusedRegion) return null
+    const ids = subtreeIds(world.regions, focusedRegion.id)
+    // A layer attached to a room may also contain independent roots.
+    const layers = new Set()
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const l of world.layers || []) if (ids.has(l.scopeRegionId) && !layers.has(l.id)) {
+        layers.add(l.id); changed = true
+      }
+      for (const r of world.regions) if (!ids.has(r.id) && (ids.has(r.parentId) || layers.has(regionLayerId(r)))) {
+        ids.add(r.id); changed = true
+      }
+    }
+    const here = x => ids.has(x.regionId) || (!x.regionId && layers.has(x.layerId))
+    const chapters = new Set(world.chapters.filter(here).map(c => c.id))
+    const eventIds = new Set(world.events.filter(e => here(e) ||
+      (e.effects || []).some(ef => ids.has(ef.regionId)) ||
+      (!e.regionId && chapters.has(e.chapterId))).map(e => e.id))
+    return { ids, chapters, eventIds }
+  }, [focusedRegion, world])
+  // Filter after ordering so same-year fallback indices and the global state machine stay intact.
+  const orderedBuckets = useMemo(() => eventBucketsOf(world.events), [world.events])
+  const scopeEventBuckets = useMemo(() => {
+    if (!selectedSeriesId && !timelineRegion) return orderedBuckets
+    const chapterSeries = new Map(world.chapters.map(c => [c.id, c.seriesId]))
+    return orderedBuckets.map(({bucket, events}) => {
+      const filtered = events.filter(e =>
+        (!timelineRegion || areaIndex.eventIds.has(e.id)) &&
+        (!selectedSeriesId || e.seriesId === selectedSeriesId || chapterSeries.get(e.chapterId) === selectedSeriesId))
+      return { bucket, count: filtered.length, events: filtered }
+    }).filter(b => b.count)
+  }, [orderedBuckets, world.chapters, selectedSeriesId, timelineRegion, areaIndex])
   const eventsMode = granularity === 'events'
   const allEvents = useMemo(() => scopeEventBuckets.flatMap(b=>b.events), [scopeEventBuckets])
   const activeBucketObj = useMemo(() => {
@@ -382,10 +420,12 @@ function StagePage() {
     return unitMatches ? t : (numOrNull(world.time && world.time.now) ?? worldRange.min)
   })()
   const eventCut = useMemo(() => {
+    if (!eventsMode && personAnchor && personAnchor.t === stateT && personAnchor.seqLimit != null)
+      return { bucket: stateT, seqLimit: personAnchor.seqLimit }
     if (!eventsMode || !activeBucketObj) return null
     const ev = eventCursor > 0 ? activeBucketObj.events[Math.min(eventCursor, activeBucketObj.events.length) - 1] : null
     return { bucket: stateT, seqLimit: ev ? eventSeqOf(ev, world.events.indexOf(ev)) : -1 }
-  }, [eventsMode, activeBucketObj, eventCursor, stateT, world])
+  }, [eventsMode, activeBucketObj, eventCursor, stateT, world, personAnchor])
   const stateAt = useMemo(() => clientStateAt(world, stateT, eventCut ? { eventCut } : {}), [world, stateT, eventsMode, activeBucketObj, eventCut])
   useEffect(() => {
     setT((prev) => clamp(prev, range.min, range.max))
@@ -404,8 +444,14 @@ function StagePage() {
     if(old?.id && old.bucket===eventBucket && old.index===eventCursor && old.list!==list){
       const index=list.findIndex(e=>e.id===old.id)
       if(index>=0)next=index+1
+      else if (old.scope !== timelineRegion?.id) {
+        const order = orderedBuckets.flatMap(b => b.events)
+        const end = order.findIndex(e => e.id === old.id)
+        const elapsed = new Set(order.slice(0,end+1).map(e => e.id))
+        next = list.filter(e => elapsed.has(e.id)).length
+      }
     }
-    lastStep.current={id:list[next-1]?.id,bucket:eventBucket,index:next,list}
+    lastStep.current={id:list[next-1]?.id,bucket:eventBucket,index:next,list,scope:timelineRegion?.id}
     if(next!==eventCursor)setEventCursor(next)
   },[activeBucketObj,eventCursor,eventBucket])
 
@@ -495,6 +541,7 @@ function StagePage() {
   }
 
   const selectChapter = (chapterId) => {
+    setPersonAnchor(null)
     const ch = chapterOf(world, chapterId); if (!ch) return
     setSelected({ kind: 'chapter', id: ch.id }); setMobileOpen(false)
     setGranularity('years'); setEventBucket(null); savePrefs({ stageGranularity: 'years' })
@@ -522,6 +569,7 @@ function StagePage() {
   }
   const clearSelection = () => { setSelected(null); setRegionFocusId(null); setMobileOpen(false) }
   const changeTimelineTarget = (seriesId) => {
+    setPersonAnchor(null)
     setSelectedSeriesId(seriesId || null)
     setGranularity('years'); setEventBucket(null); savePrefs({ stageGranularity: 'years' })
     if (!seriesId) {
@@ -535,6 +583,7 @@ function StagePage() {
   }
   const zoomBy = (factor) => setView((v) => { const k = clamp(v.k * factor, 0.55, 7); const ratio = k / v.k; const px = 800; const py = 500; return { k, x: px - (px - v.x) * ratio, y: py - (py - v.y) * ratio } })
   const changeGranularity = (g) => {
+    setPersonAnchor(null)
     const next = g === 'events' ? 'events' : 'years'
     setGranularity(next); savePrefs({ stageGranularity: next })
     if (next === 'events') {
@@ -557,6 +606,7 @@ function StagePage() {
     setT((prev) => clamp(b.bucket, range.min, range.max))
   }
   const reorderTimelineEvents = async (ids) => {
+    if (timelineRegion) return
     try {
       const res = await api('event.reorder', { worldId: world.id, ids })
       applyResult(res); toast(res.state?.worlds?.find(w=>w.id===world.id)?.chapters?.some(ch=>ch.timelineReview?.length)?'事件顺序已调整 · 请到故事工坊复核正文（Ctrl+Z 撤回）':'事件顺序已调整（Ctrl+Z 撤回）', 'success')
@@ -564,8 +614,16 @@ function StagePage() {
   }
   const openEventAt = (eventId) => {
     const ev = (world.events || []).find((e) => e.id === eventId); if (!ev) return
-    setSelectedSeriesId(null); setGranularity('events'); setEventBucket('all')
-    setEventCursor(sortEventsChronologically(world.events).findIndex(e=>e.id===eventId)+1)
+    const index = allEvents.indexOf(ev)
+    setGranularity('events'); setEventBucket('all')
+    // A click on the current card does not trigger an effect. Keep its stable ID for scope changes.
+    lastStep.current = {id:ev.id, bucket:'all', index:index+1, list:allEvents, scope:timelineRegion?.id}
+    if (index >= 0) setEventCursor(index + 1)
+    else {
+      setSelectedSeriesId(null)
+      setLocalTimeline(false)
+      setEventCursor(orderedBuckets.flatMap(b => b.events).indexOf(ev) + 1)
+    }
     savePrefs({stageGranularity:'events'})
     setT(clamp(eventBucketOf(ev),worldRange.min,worldRange.max));setMobileOpen(false)
   }
@@ -608,7 +666,17 @@ function StagePage() {
       if (seriesOf(world, sid)) { changeTimelineTarget(sid); if (!stageRequest.chapterId) setSelected(null) }
     }
     if (stageRequest.t !== undefined && stageRequest.t !== null) setT(Number(stageRequest.t))
-    if (stageRequest.characterId) setSelected({ kind: 'character', id: stageRequest.characterId })
+    if (stageRequest.characterId) {
+      setSelected({ kind: 'character', id: stageRequest.characterId })
+      const chapterId = stageRequest.returnChapter
+      if (chapterId) {
+        const at = characterChapterTime(world,chapterId)
+        setPersonAnchor({chapterId,...at})
+        setSelectedSeriesId(null)
+        setGranularity('years');setEventBucket('all')
+        if (at.t != null) setT(at.t)
+      } else setPersonAnchor(null)
+    }
     if (stageRequest.regionId && !stageRequest.chapterId && !stageRequest.seriesId && !stageRequest.storyId) { if (stageRequest.focus) focusRegion(stageRequest.regionId); else { const r = regionOf(world, stageRequest.regionId); if (r && activeLayerId !== 'all' && regionLayerId(r) !== activeLayerId) { setActiveLayerIdState('all'); savePrefs({ stageLayer: 'all' }) } setSelected({ kind: 'region', id: stageRequest.regionId }) } }
     if (stageRequest.loreId) { const l = world.lore.find((x) => x.id === stageRequest.loreId); if (l && activeLayerId !== 'all' && !onActiveLayer(world, l, activeLayerId)) { setActiveLayerIdState('all'); savePrefs({ stageLayer: 'all' }) } setSelected({ kind: 'lore', id: stageRequest.loreId }) }
     if (stageRequest.routeId) { setSelected({ kind: 'route', id: stageRequest.routeId }) }
@@ -751,7 +819,7 @@ function StagePage() {
 
   const seriesList = (world.series || []).slice().sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
   const seriesSideNodes = seriesList.map((s) => {
-    const chs = world.chapters.filter((c) => c.seriesId === s.id).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+    const chs = world.chapters.filter((c) => c.seriesId === s.id && (!timelineRegion || areaIndex.chapters.has(c.id))).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     const tl = seriesTimeline(world, s.id)
     const pov = charOf(world, s.povCharacterId)
     const collapsed = collapsedSeries.has(s.id)
@@ -865,9 +933,9 @@ function StagePage() {
     if (regions.length) groups.push({ type: 'region', label: '区域', items: regions })
     const insps = (world.inspirations || []).filter((i) => hit(i.title, i.text, i.processedText, i.type, i.tags, regionLabel(world, i.regionId))).map((i) => mk('inspiration', i.id, i.title, `${i.type}${i.regionId ? ` · ${regionLabel(world, i.regionId)}` : ''}${i.anchor ? ' · 主灵感' : ''}`, resolveIcon(world, 'inspiration', i)))
     if (insps.length) groups.push({ type: 'inspiration', label: '灵感', items: insps })
-    const chs = (world.chapters || []).filter((c) => hit(c.title, c.summary, c.content, c.time && c.time.label, c.time && c.time.note, regionLabel(world, c.regionId), (world.characters || []).filter((x) => (c.characterIds || []).includes(x.id)).map((x) => x.name))).map((c) => mk('chapter', c.id, c.title, `${(seriesOf(world, c.seriesId) || {}).title || ''}${c.time && c.time.label ? ` · ${c.time.label}` : ''} · ${regionLabel(world, c.regionId)}`, resolveIcon(world, 'chapter', c)))
+    const chs = (world.chapters || []).filter(c => !timelineRegion || areaIndex.chapters.has(c.id)).filter((c) => hit(c.title, c.summary, c.content, c.time && c.time.label, c.time && c.time.note, regionLabel(world, c.regionId), (world.characters || []).filter((x) => (c.characterIds || []).includes(x.id)).map((x) => x.name))).map((c) => mk('chapter', c.id, c.title, `${(seriesOf(world, c.seriesId) || {}).title || ''}${c.time && c.time.label ? ` · ${c.time.label}` : ''} · ${regionLabel(world, c.regionId)}`, resolveIcon(world, 'chapter', c)))
     if (chs.length) groups.push({ type: 'chapter', label: '章节', items: chs })
-    const evs = sortEventsChronologically((world.events || []).filter((e) => hit(e.title, e.summary, e.at, regionLabel(world, e.regionId), (world.characters || []).filter((x) => (e.participantIds || []).includes(x.id)).map((x) => x.name))))
+    const evs = sortEventsChronologically((timelineRegion ? allEvents : world.events || []).filter((e) => hit(e.title, e.summary, e.at, regionLabel(world, e.regionId), (world.characters || []).filter((x) => (e.participantIds || []).includes(x.id)).map((x) => x.name))))
     if (evs.length) groups.push({ type: 'event', label: '事件', items: evs.map((e) => mk('event', e.id, e.title, `${e.at} ${worldTimeUnit}${e.regionId ? ` · ${regionLabel(world, e.regionId)}` : ''}`, resolveIcon(world, 'event', e))) })
     const loreItems = (world.lore || []).filter((l) => hit(l.title, l.content, l.category, regionLabel(world, l.regionId))).map((l) => mk('lore', l.id, l.title, `${l.category}${l.regionId ? ` · ${regionLabel(world, l.regionId)}` : ''}${l.mapVisible ? ' · 地图钉点' : ''}`, resolveIcon(world, 'lore', l)))
     if (loreItems.length) groups.push({ type: 'lore', label: '世界设定', items: loreItems })
@@ -890,14 +958,13 @@ function StagePage() {
   })()
 
   /* ---------- focused region panel (shown first in the sidebar) ---------- */
-  const focusedRegion = regionFocusId ? regionOf(world, regionFocusId) : null
   const focusPanel = focusedRegion ? (() => {
-    const subtree = subtreeIds(world.regions, focusedRegion.id)
+    const subtree = areaIndex.ids
     const inSub = (id) => id && subtree.has(id)
     const focusInps = (world.inspirations || []).filter((i) => inSub(i.regionId))
     const focusChars = Object.values(stateAt.characters).filter((c) => c.born && inSub(c.regionId))
-    const focusEvents = sortEventsChronologically((world.events || []).filter((e) => inSub(e.regionId)))
-    const focusChapters = (world.chapters || []).filter((c) => inSub(c.regionId))
+    const focusEvents = (timelineRegion && activeBucketObj ? activeBucketObj.events : allEvents).filter(e => areaIndex.eventIds.has(e.id))
+    const focusChapters = world.chapters.filter(c => areaIndex.chapters.has(c.id) && (!selectedSeriesId || c.seriesId === selectedSeriesId))
     const focusLore = (world.lore || []).filter((l) => inSub(l.regionId))
     const focusRoutes = (world.routes || []).filter((rt) => inSub(rt.fromRegionId) || inSub(rt.toRegionId))
     const focusKids = (world.regions || []).filter((r) => r.parentId === focusedRegion.id)
@@ -960,6 +1027,8 @@ function StagePage() {
     ? (activeBucketObj
       ? ''
       : '事件时间线：这条时间轴还没有事件；新增事件后可按事件 1、2、3… 编年排序。')
+    : timelineRegion
+    ? `仅看「${timelineRegion.name}」及子区域 · ${allEvents.length} 个事件 · 人物与地区状态按完整世界推演`
     : seriesTl
     ? `系列时间轴：单位「${seriesTl.unit}」，独立于世界纪年${seriesTl.fuzzyCount ? `；${seriesTl.fuzzyCount} 章为模糊顺延` : ''}${activeChapterPoint && activeChapterPoint.chapter && activeChapterPoint.chapter.worldAt !== null && activeChapterPoint.chapter.worldAt !== undefined ? `；当前章对应世界纪年 ${formatTimeNumber(Number(activeChapterPoint.chapter.worldAt), worldTimeUnit)}，人物/区域状态据此推演` : `；当前章未设世界纪年锚点，人物/区域状态按世界时间 ${formatTimeNumber(stateT, worldTimeUnit)} 推演`}`
     : '世界时间轴：章节/事件的「已发生 / 正在发生 / 尚未发生」与人物、关系、区域状态由本地状态机实时推演。'
@@ -1014,13 +1083,15 @@ function StagePage() {
           h(IconBtn, { icon: 'refresh', label: '重置视图 (0)', onClick: () => setView({ k: 1, x: 0, y: 0 }) }),
           h(IconBtn,{icon:'fit',label:expanded?'退出全屏':'全屏地图',active:expanded,onClick:toggleFull})),
         h(StageDetail, { selected, stateAt, t: stateT, world, chapterStatusMap, onPick: pick, onClose: clearSelection, focusRegion, setStageMode, openModal })) :
-        h(PeopleView, { stateAt, t: stateT, selectedCharId: selected && selected.kind === 'character' ? selected.id : null, onSelectChar: (id) => pick('character', id), openModal, timeLabel: peopleTimeLabel })),
+        h(PeopleView, { stateAt, t: stateT, selectedCharId: selected && selected.kind === 'character' ? selected.id : null, onSelectChar: (id) => pick('character', id), openModal, timeLabel: peopleTimeLabel, seqLimit: eventCut?.seqLimit, chapterId: eventsMode ? null : (activeChapterPoint?.chapterId || personAnchor?.chapterId) })),
     h(TimelineBarV3, {
-      world, selectedSeriesId, t, setT, onTargetChange: changeTimelineTarget, onPickChapter: selectChapter, stateHint,
+      world, selectedSeriesId, t, setT: personAnchor ? value => {setPersonAnchor(null);setT(value)} : setT, onTargetChange: changeTimelineTarget, onPickChapter: selectChapter, stateHint,
       granularity, onGranularityChange: changeGranularity, scopeEventBuckets, eventBucket: activeBucketObj ? activeBucketObj.bucket : eventBucket,
       onEventBucketChange: changeEventBucket, eventCursor, onEventCursorChange: (k) => setEventCursor(clamp(Number(k) || 0, 0, activeBucketObj ? activeBucketObj.count : 0)),
       onEditEvent: (id) => { const ev = (world.events || []).find((e) => e.id === id); if (ev) openModal('event', { item: ev }) },
-      onReorderEvents: reorderTimelineEvents, editMode: layoutEdit,
+      onReorderEvents: reorderTimelineEvents, editMode: layoutEdit && !timelineRegion,
+      area: stageMode === 'map' ? focusedRegion : null, areaChapters: timelineRegion ? areaIndex.chapters : null,
+      onScopeChange: local => { setLocalTimeline(local); setEventBucket('all') },
     })
   )
 }

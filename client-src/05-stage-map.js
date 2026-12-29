@@ -715,8 +715,10 @@ function TimelineBarV3({
   world, selectedSeriesId, t, setT, onTargetChange, onPickChapter, stateHint,
   granularity = 'years', onGranularityChange, scopeEventBuckets = [], eventBucket = null,
   onEventBucketChange, eventCursor = 0, onEventCursorChange, onEditEvent, onReorderEvents, editMode = false,
+  area, areaChapters, onScopeChange,
 }) {
-  const tl = selectedSeriesId ? seriesTimeline(world, selectedSeriesId) : null
+  const series = selectedSeriesId ? seriesTimeline(world, selectedSeriesId) : null
+  const tl = areaChapters && series ? {...series, chapterTimes: series.chapterTimes.filter(ct => areaChapters.has(ct.chapterId))} : series
   const wr = timeRange(world, null)
   const range = tl ? { min: tl.min, max: tl.max, unit: tl.unit } : wr
   const unit = (granularity==='events'&&wr.unit) || range.unit || (world.time && world.time.unit) || '年'
@@ -725,7 +727,7 @@ function TimelineBarV3({
   const span = Math.max(rMax - rMin, 1)
   const [playing, setPlaying] = useState(false)
   const [dragId, setDragId] = useState(null)
-  useEffect(() => { setPlaying(false) }, [selectedSeriesId, world.id, granularity])
+  useEffect(() => { setPlaying(false); setDragId(null) }, [selectedSeriesId, world.id, granularity, area?.id, !!areaChapters])
   useEffect(() => {
     if (!playing || granularity !== 'years') return undefined
     const timer = setInterval(() => {
@@ -750,7 +752,7 @@ function TimelineBarV3({
     const row=strip.current,card=row?.querySelector('.is-active')
     if(card)card.scrollIntoView({block:'nearest',inline:'nearest'})
     else if(row)row.scrollLeft=0
-  },[eventCursor,eventBucket,granularity,selectedSeriesId,world.id])
+  },[eventCursor,eventBucket,granularity,selectedSeriesId,world.id,area?.id,!!areaChapters])
   const activeBucket = eventBucket==='all'&&buckets.length ? {bucket:'all',count:buckets.reduce((n,b)=>n+b.count,0),events:buckets.flatMap(b=>b.events)} : buckets.find((b) => b.bucket === eventBucket) || null
   const activeEvent = activeBucket && eventCursor > 0 ? activeBucket.events[eventCursor - 1] : null
   const dropEvent = (targetId) => {
@@ -773,6 +775,12 @@ function TimelineBarV3({
   return h('div', { className: cls('wl-tl', 'wl-tl-v3', granularity === 'events' && 'is-events-mode') },
     h('div', { className: 'wl-tl-top' },
       h('span', { className: 'wl-tl-label' }, h(Icon, { name: 'clock', size: 13 }), '时间轴'),
+      area && h('select', {className:'wl-input wl-input-sm wl-tl-select', 'aria-label':'时间轴地区范围',
+        title:'包含子区域、移动目的地和区域变化。切换范围不修改事件。', value:areaChapters ? 'area' : 'all',
+        onChange:e => onScopeChange(e.target.value === 'area'),
+        style:areaChapters ? {backgroundColor:'var(--wl-sel)',borderColor:'var(--wl-sel-border)',color:'var(--wl-accent)',fontWeight:650} : undefined},
+        h('option',{value:'area'}, '仅看 · '+area.name+'（含子区）'),
+        h('option',{value:'all'},'全部地区')),
       timelineSelect,
       h(Segmented, { value: granularity, onChange: (v) => onGranularityChange && onGranularityChange(v), options: [{ value: 'years', label: '按年' }, { value: 'events', label: '按事件' }] }),
       h('div', { className: 'wl-tl-now' },
@@ -783,8 +791,8 @@ function TimelineBarV3({
           : (tl
             ? (activeChapter
               ? [h('span', { key: 'k', className: 'wl-badge' }, '当前章节'), h('b', { key: 't' }, `第 ${(Number(activeChapter.order) || 0) + 1} 章《${activeChapter.title}》`), activeChapter.label ? h('span', { key: 'l', className: 'wl-tl-sub' }, activeChapter.label) : null, activeChapter.source === 'fuzzy' ? h('span', { key: 'f', className: 'wl-badge' }, '模糊顺延') : null]
-              : [h('span', { key: 't', className: 'wl-muted' }, '两章之间 · 可拖动或点章节刻度跳到某一章')])
-            : [h('span', { key: 't' }, title)])),
+              : [h('span', { key: 't', className: 'wl-muted' }, areaChapters && !tl.chapterTimes.length ? '本系列在此区域还没有章节' : '两章之间 · 可拖动或点章节刻度跳到某一章')])
+            : [h('span', { key: 't' }, areaChapters ? (buckets.length ? area.name+' · '+buckets.reduce((n,b)=>n+b.count,0)+' 个事件' : '本区域还没有事件') : title)])),
       h('div', { className: 'wl-tl-play' },
         granularity === 'events'
           ? h('b', { className: 'wl-tl-value' }, activeBucket ? `${eventCursor} / ${activeBucket.count}` : '—')
@@ -809,7 +817,7 @@ function TimelineBarV3({
               const active = Math.round(t) === b.bucket
               return h('button', {
                 key: b.bucket, type: 'button', className: cls('wl-tl-tick', 'is-event', active && 'is-active'),
-                style: { left: `${pct(b.bucket)}%` }, title: `${fmt(b.bucket)} · ${b.count} 个事件${editMode ? '' : '（切到「按事件」可拖动排序）'}`, 'aria-label': `跳到 ${b.bucket} ${unit}`,
+                style: { left: `${pct(b.bucket)}%` }, title: `${fmt(b.bucket)} · ${b.count} 个事件${editMode || areaChapters ? '' : '（切到「按事件」可拖动排序）'}`, 'aria-label': `跳到 ${b.bucket} ${unit}`,
                 onClick: () => setT(clamp(b.bucket, rMin, rMax)),
               }, h('span', { className: 'wl-tl-tick-dot' }))
             }),
@@ -824,13 +832,13 @@ function TimelineBarV3({
           h('span', { className: 'wl-tl-bound' }, fmt(rMax))))
       : h('div', { className: 'wl-tl-events' },
         !buckets.length
-          ? h('div', { className: 'wl-tl-empty' }, h(Icon, { name: 'clock', size: 14 }), '这条时间轴还没有事件。先到故事工坊或舞台新增事件。')
+          ? h('div', { className: 'wl-tl-empty' }, h(Icon, { name: 'clock', size: 14 }), areaChapters ? '此范围还没有事件。可切换到「全部地区」或更换系列。' : '这条时间轴还没有事件。先到故事工坊或舞台新增事件。')
           : [
             h('div', { key: 'top', className: 'wl-tl-event-top' },
               h('select', { className: 'wl-input wl-input-sm wl-tl-select', value: activeBucket ? String(activeBucket.bucket) : '', 'aria-label': '筛选事件年份', onChange: (e) => onEventBucketChange && onEventBucketChange(e.target.value) },
                 h('option',{value:'all'},'全部事件'),
               buckets.map((b) => h('option', { key: b.bucket, value: String(b.bucket) }, `${b.bucket} ${unit} · ${b.count} 个事件`))),
-              h('span',{className:'wl-tl-small'},editMode?'同年拖动排序，跨年请点铅笔修改年份。':'点卡片查看当时的舞台，点铅笔编辑。布局编辑可调整同年顺序。')),
+              h('span',{className:'wl-tl-small'},areaChapters?'包含子区域。切回全部地区后可调整事件顺序。':editMode?'同年拖动排序，跨年请点铅笔修改年份。':'点卡片查看当时的舞台，点铅笔编辑。布局编辑可调整同年顺序。')),
             activeBucket ? h('div', { key: 'strip', ref:strip, className: 'wl-events-strip', role: 'list' }, activeBucket.events.map((e, idx) => {
               const isPast = idx + 1 < eventCursor; const isActive = idx + 1 === eventCursor
               return h('div', {

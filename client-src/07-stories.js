@@ -381,6 +381,7 @@ function StoryWorkshopPage() {
     try{applyResult(await api('timeline.ack',{worldId:world.id,chapterId:selectedChapter.id,revision:selectedChapter.timelineRevision}))}
     catch(e){toast(e.message,'error')}
   }
+  const openForecast = (history = false) => openModal('forecast', {worldId: world.id, chapterId: selectedChapterId, history, pending: !!(chDirty || ink.working)})
   const chapterEditor = selectedChapter && chDraft ? h('section', { className: cls('wl-ch-editor', 'ink-desk', ink.focused && 'is-focused') },
     h('div', { className: 'wl-ch-editor-body' },
       h('section', { className:'wl-ch-main', 'aria-label':'章节文稿区' },
@@ -390,6 +391,7 @@ function StoryWorkshopPage() {
           h('span',{className:'ink-grow'}),ink.toolbar,h(Btn,{size:'sm',onClick:()=>Settings(true)},'排版')),
         h('div',{className:'ink-manuscript-mode','aria-label':'正文与草稿切换'},
           ink.modeTools,
+          h(Btn,{className:'forecast-open',variant:'soft',size:'sm',icon:'people',onClick:()=>openForecast()},'人物近况与推演'),
           h('button',{type:'button',className:'ink-button',disabled:!selection,onMouseDown:e=>e.preventDefault(),onClick:co},'选段共创'),
           h('button',{type:'button',className:'ink-button ink-primary',onClick:saveCurrent,disabled:saving||ink.busy||!editDirty,title:'Ctrl/⌘ + Enter'},(saving||ink.busy)?'保存中…':ink.working?'保存草稿':'保存正文')),
         changes.length>0&&h('details',{className:'loom-tl-review',style:{background:'#fff4dc',color:'#684116',padding:'6px 12px',fontSize:13,maxHeight:'32%',overflow:'auto',flexShrink:0}},
@@ -422,6 +424,9 @@ function StoryWorkshopPage() {
         h('header',{className:'ink-assistant-top'},ink.paneTabs,
           h('div',{className:'ink-side-tools'},h('button',{type:'button',className:'ink-button ink-gallery-tool',title:'打开全局图片库',onClick:()=>openModal('gallery')},h(Icon,{name:'image',size:16}),'图片库'),narrow&&h(Btn,{size:'sm',onClick:()=>Drawer(false)},'收起'))),
         h('section', { key:ink.side, className:'ink-sidebar-document-scroll', 'aria-label':ink.side==='资料'?'本章资料与设置':'文稿版本列表', tabIndex:0, hidden:ink.side==='共创' },
+          ink.side==='资料'&&h('div',{className:'ink-tools',style:{padding:'10px 13px',borderBottom:'1px solid var(--ink-rule)',justifyContent:'space-between'}},
+            h(Btn,{className:'forecast-open',variant:'soft',size:'sm',icon:'people',onClick:()=>openForecast()},'人物近况与推演'),
+            h(Btn,{variant:'default',size:'sm',onClick:()=>openForecast(true)},'推演历史')),
           ink.side==='资料'&&!ink.working&&binding.sidebar,
           ink.side==='资料'?h(ChapterSources,{key:selectedChapter.id,w:world,d:chDraft,working:ink.working,pending:chDirty,busy:saving||ink.busy,commit:saveReferences,more:ink.paneDetails,advanced:
         h('div', { className:'ink-advanced-meta', hidden: ink.side !== '资料' || ink.working },

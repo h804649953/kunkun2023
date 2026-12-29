@@ -1,4 +1,5 @@
 import {configure} from './connections.js'
+import {forecastHistory} from './forecast-history.js'
 import {directory,routeModel} from './loom-model.js'
 import {picture} from './studio.js'
 import fs from 'node:fs'
@@ -57,6 +58,11 @@ export function createApiHandler(core) {
       const action = body && body.action
       if (!action || typeof action !== 'string') throw new Error('缺少 action。')
       const args = body.payload && typeof body.payload === 'object' ? body.payload : body
+      if (action.startsWith('forecast.')) {
+        if ((req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) ||
+            !req.headers['content-type']?.startsWith('application/json')) throw Error('请在织境内管理推演历史。')
+        return sendJson(res, 200, forecastHistory(core, action, args))
+      }
       if(core.dataDir&&(action.startsWith('model.')||action==='desk.stream'||args.engine)){
         const origin=req.headers.origin
         if(origin&&new URL(origin).host!==req.headers.host)throw Error('禁止跨站管理连接')
