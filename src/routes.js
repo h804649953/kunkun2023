@@ -84,8 +84,9 @@ export function createApiHandler(core) {
       if(action==='gallery.list')return sendJson(res,200,{ok:true,ids:fs.readdirSync(core.store.assetDir).filter(f=>/^asset-[a-z0-9-]+\.(png|jpg|webp|gif)$/i.test(f)).map(f=>f.split('.')[0]).reverse()})
       if(action==='gallery.generate')return sendJson(res,200,{ok:true,...await picture(core,args,ac.signal)})
       if(action==='desk.stream'){
-        if(typeof args.prompt!=='string'||!args.prompt.trim()||args.prompt.length>24000)throw Error('请发送 1 至 24000 字的选段与要求')
+        if(typeof args.prompt!=='string'||!args.prompt.trim())throw Error('请先填写问题或附上正文')
         const engine=routeModel(core,{...args,check:false})
+        if(engine.localOutputBudget&&args.prompt.length>24000)throw Error('本地模型单次输入最多 24000 字，请改选片段或减少引用')
         res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-store'})
         const emit=data=>{if(!ac.signal.aborted)res.write(JSON.stringify(data)+'\n')}
         try{

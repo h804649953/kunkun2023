@@ -8,15 +8,15 @@ function LoomBudget({onClose}){
   try{await api('model.limit',{limit:n});window.dispatchEvent(new CustomEvent('loom-budget',{detail:n}));onClose()}
   catch(e){warn(e.message);wait(false)}
  }
- return h(Modal,{title:'Token 设置',size:'sm',onClose,footer:h(Btn,{variant:'primary',disabled:limit===null||busy,onClick:save},'保存设置')},
+ return h(Modal,{title:'本地模型输出上限',size:'sm',onClose,footer:h(Btn,{variant:'primary',disabled:limit===null||busy,onClick:save},'保存设置')},
  h('div',{className:'v-guide',style:{display:'grid',gap:14}},
  h('b',null,'单次输出上限'),
  h('div',{className:'ink-tools'},...['','2048','4096','8192'].map(v=>h(Btn,{key:v,disabled:busy||limit===null,variant:v===limit?'primary':'default',onClick:()=>{set(v);warn('')}},v||'自动'))),
  h('input',{type:'number',min:128,max:65536,className:'wl-input','aria-label':'单次输出 Token 上限',placeholder:'自动 · 根据任务调整',value:limit??'',disabled:busy||limit===null,onChange:e=>{set(e.target.value);warn('')}}),
  error&&h('p',{role:'alert'},error),
- h('small',null,'留空自动。自定义范围 128–65536，适用于本机织境各作品的写作请求。模型自身限制仍然有效。'),
- h('p',null,'上限包含部分模型的推理消耗。调高上限可能增加费用。输入、分段和复审会另外计费。'),
- h('small',null,'试生成固定 64。GGUF 会为输入预留空间。Codex CLI 由执行端控制。')))
+ h('small',null,'留空自动。此设置只用于本机 GGUF、Qwen、Ollama 和本机兼容服务，不会随远程 API 请求发送。'),
+ h('p',null,'部分本地模型的推理也占用输出额度。'),
+ h('small',null,'本地试生成固定 64。GGUF 会为输入预留空间。')))
 }
 function LoomLab({world,onClose}){
  const [id,choose]=useState(''),[body,set]=useState('')

@@ -47,18 +47,18 @@ function auth(core,p,key){
  if(p.kind==='api'&&!secret)throw Error('请在模型与连接中重新填写密钥，或指定环境变量')
  return secret?{Authorization:'Bearer '+secret}:{}
 }
-async function request(core,p,body,signal,key){
+async function request(core,p,body,signal,key,requestSignal){
  const headers={'Content-Type':'application/json',...auth(core,p,key)}
  try{
   const r=await fetch(p.url+(body?'/chat/completions':'/models'),{
    headers,redirect:'error',method:body?'POST':'GET',body:body&&JSON.stringify(body),
-   signal:AbortSignal.any([AbortSignal.timeout(body?180000:12000),...(signal?[signal]:[])])
+   signal:requestSignal||AbortSignal.any([AbortSignal.timeout(body?180000:12000),...(signal?[signal]:[])])
   })
-  if(!r.ok)throw Error('HTTP '+r.status+' · '+({413:'输入太长，请减少资料或拆分原文',401:'请检查密钥',403:'没有访问权限',402:'余额不足',404:'地址或模型不存在',429:'额度不足或请求过于频繁'}[r.status]||'服务请求失败'))
+  if(!r.ok)throw Error('HTTP '+r.status+' · '+({408:'服务端请求超时',504:'上游服务响应超时',413:'输入太长，请减少资料或拆分原文',401:'请检查密钥',403:'没有访问权限',402:'余额不足',404:'地址或模型不存在',429:'额度不足或请求过于频繁'}[r.status]||'服务请求失败'))
   return r
  }catch(e){
   if(e.message.startsWith('HTTP '))throw e
-  throw Error(signal?.aborted?'已取消':e.name==='TimeoutError'?'服务响应超时':'连接失败，请检查服务、地址和网络')
+  throw Error(signal?.aborted?'已取消':(requestSignal?.aborted||e.name==='TimeoutError')?'服务响应超时':'连接失败，请检查服务、地址和网络')
  }
 }
 export async function configure(core,action,a,signal){
@@ -102,7 +102,19 @@ export function profiles(core,cfg){
 }
 export async function complete(core,p,opt){
  const messages=[...(opt.system?[{role:'system',content:opt.system}]:[]),...opt.messages.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(t=>t.text||'').join('\n')}))]
- const res=await request(core,p,{model:p.model,messages,stream:p.stream,max_tokens:opt.maxTokens||3200},opt.signal)
+ const remote=p.kind==='api'
+ const body={model:p.model,messages,stream:p.stream}
+ if(!remote)body.max_tokens=opt.maxTokens||3200
+ // A long, active remote stream is not a timeout. Still stop a silent endpoint or an aborted UI request.
+ const idle=remote?new AbortController():null
+ let timer
+ const touch=()=>{if(!idle)return;clearTimeout(timer);timer=setTimeout(()=>idle.abort(),180000);timer.unref?.()}
+ try{
+ touch()
+ const requestSignal=idle?AbortSignal.any([idle.signal,...(opt.signal?[opt.signal]:[])]):undefined
+ const response=await request(core,p,body,opt.signal,undefined,requestSignal)
+ touch()
+ const res=idle&&response.body?new Response(response.body.pipeThrough(new TransformStream({transform(chunk,sink){touch();sink.enqueue(chunk)}})),{headers:response.headers}):response
  let raw='',model=p.model,truncated=false,usage
  function accept(x){
   if(!x||x.error)throw Error('模型返回错误，请检查模型 ID 与接口兼容性')
@@ -130,8 +142,9 @@ export async function complete(core,p,opt){
    if(pending)line(pending)
    if(!done)throw Error('流式响应中断')
   }
- }catch(e){throw Error(opt.signal?.aborted?'已取消':'响应中断或格式不兼容，可关闭流式输出后重试')}
- if(truncated)throw Error('达到单次输出上限，回复未完成。可调高上限或缩短原文')
- if(!raw.trim())throw Error('模型未返回正文，请确认模型支持对话或调整输出限制')
+ }catch(e){throw Error(opt.signal?.aborted?'已取消':idle?.signal.aborted?'服务响应超时':'响应中断或格式不兼容，可关闭流式输出后重试')}
+ if(truncated)throw Error(remote?'服务端提前结束回复，'+(raw.trim()?'仅收到部分正文':'未收到正文'):'达到单次输出上限，回复未完成。可调高上限或缩短原文')
+ if(!raw.trim())throw Error(remote?'服务端未返回正文，请核对所选模型及连接':'模型未返回正文，请确认模型支持对话或调整输出限制')
  return {raw,model,provider:p.label,usage}
+ }finally{clearTimeout(timer)}
 }

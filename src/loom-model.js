@@ -25,12 +25,14 @@ export function catalog(core){
  }
  return {base,runner:fs.existsSync(exe),layers,context,choices:choices.sort((a,b)=>a.rank-b.rank)}
 }
+// The writing budget belongs to local inference only. DSH, API and CLI own their limits.
+function localBudget(id,kind){return kind==='ollama'||kind==='local'||id==='qwen'||id?.startsWith('gguf:')||false}
 export function directory(core){
  const localInfo=catalog(core),cfg=settings(core),list=profiles(core,cfg)
  const current=core.getDefaultModel?.()
  const choices=[{id:'default',label:'DSH · '+(current?.model||'宿主默认')},...localInfo.choices,...list]
  if(process.env.LOOM_QWEN_URL)choices.push({id:'qwen',label:'本机服务 · 环境变量'})
- return {...localInfo,limit:cfg.limit||0,choices,profiles:list,host:!!core.getLlm?.()?.stream}
+ return {...localInfo,limit:cfg.limit||0,choices:choices.map(x=>({...x,localOutputBudget:localBudget(x.id,x.kind)})),profiles:list,host:!!core.getLlm?.()?.stream}
 }
 let locked=false
 async function generate(core,args,emit,signal){
@@ -80,13 +82,15 @@ export function routeModel(core,args){
  }
  if(profile&&id!=='codex'){
   const instance=Object.create(core)
-  instance.callLlm=opt=>complete(core,profile,budget(opt))
+  instance.localOutputBudget=localBudget(id,profile.kind)
+  instance.callLlm=opt=>complete(core,profile,instance.localOutputBudget?budget(opt):opt)
   return instance
  }
  if(!['default','deepseek-flash','deepseek-v4-pro','qwen','codex'].includes(id)&&!id.startsWith('gguf:'))throw Error('未知模型')
  const inst=Object.create(core)
+ inst.localOutputBudget=localBudget(id,profile?.kind)
  inst.callLlm=async opt=>{
-  opt=budget(opt)
+  if(inst.localOutputBudget)opt=budget(opt)
   if(['qwen','codex'].includes(id)||id.startsWith('gguf:')){
    const prompt=[opt.system,...opt.messages.map(m=>typeof m.content==='string'?m.content:m.content.map(x=>x.text||'').join('\n'))].join('\n')
    let raw='',model=id

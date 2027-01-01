@@ -208,7 +208,7 @@ function useWritingDesk(app, ch, d, setDraft, baseline, resetDraft, mainDirty) {
     paneTabs: ch && d && h('div', { className: 'ink-side-tabs', 'aria-label': '写作工具侧栏',role:'group' }, ...['共创','资料','版本'].map(t => btn(t, () => setSide(t), false, side === t))),
     paneDetails: side === '资料' ? referencePane : side === '版本' ? versionPane : null,
     paneAssistant: ch && d && h('div', { className:'ink-sidebar-co', hidden: side !== '共创' },
-      h(InkAssistant, { key:ch.id, chapter:ch, field, text, write, store, w, d, working, takeSelection: () => selection.current, selectionNonce, open:side==='共创' })),
+      h(InkAssistant, { key:JSON.stringify([w.id,ch.id]), chapter:ch, field, text, write, store, w, d, working, takeSelection: () => selection.current, selectionNonce, open:side==='共创' })),
   }
 }
 

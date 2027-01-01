@@ -593,7 +593,7 @@ function WorldLoomApp() {
               h('button', { type: 'button', role: 'menuitem', className: 'wl-menu-item', onClick: () => { setProjectMenu(false); openModal('worldSettings') } }, h(Icon, { name: 'compass', size: 14 }), '世界设置 · 高概念与时间轴'),
               h('button', { type: 'button', role: 'menuitem', className: 'wl-menu-item', onClick: () => { setProjectMenu(false); openModal('icons') } }, h(Icon, { name: 'image', size: 14 }), '图标库 / 生成同风格图标'),
             h('button',{type:'button',role:'menuitem',className:'wl-menu-item',onClick:()=>{setProjectMenu(false);openModal('connections')}},h(Icon,{name:'sparkles',size:14}),'模型与连接'),
-            ...[['budget','Token 设置'],['lab','文学实验室']].map(([id,label])=>h('button',{key:id,type:'button',role:'menuitem',className:'wl-menu-item',onClick:()=>{setProjectMenu(false);openModal(id)}},h(Icon,{name:'book',size:14}),label)),
+            ...[['lab','文学实验室']].map(([id,label])=>h('button',{key:id,type:'button',role:'menuitem',className:'wl-menu-item',onClick:()=>{setProjectMenu(false);openModal(id)}},h(Icon,{name:'book',size:14}),label)),
               h('button', { type: 'button', role: 'menuitem', className: 'wl-menu-item', onClick: () => { setProjectMenu(false); openModal('saves') } }, h(Icon, { name: 'save', size: 14 }), '本地存档与回档 (Ctrl+S)'),
               h('button', { type:'button', role:'menuitem', className:'wl-menu-item', title:undoTitle, disabled:!historyMeta?.canUndo, onClick:()=>{setProjectMenu(false);doUndo()} }, h(Icon,{name:'undo',size:14}),'撤销作品上次保存的操作'),
               h('button', { type:'button', role:'menuitem', className:'wl-menu-item', title:redoTitle, disabled:!historyMeta?.canRedo, onClick:()=>{setProjectMenu(false);doRedo()} }, h(Icon,{name:'redo',size:14}),'重做作品上次撤销的操作'),

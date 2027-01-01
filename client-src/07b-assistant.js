@@ -77,7 +77,8 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
  },[])
  useEffect(()=>{Health('');try{localStorage.setItem('loom-active-engine',JSON.stringify({model,depth}))}catch{}},[model,depth])
  const connected=info.choices.find(x=>x.id===model)
- const remote=connected?.kind==='api'||connected?.kind==='codex'
+ const localBudget=connected?.localOutputBudget===true
+ const remote=!!connected&&!localBudget
  if(!models[model])models[model]=info.choices.length?'请重新选择模型':'读取中…'
  const latest=useRef(model);latest.current=model
  async function check(){
@@ -100,17 +101,20 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
  const mismatch=origin&&(origin.text!==text||origin.working!==working)
  const editing=mode==='改写',review=mode==='审稿',talk=mode==='讨论'
  const snap=()=>({a:field.current?.selectionStart||0,b:field.current?.selectionEnd||0,text,working})
- const current=origin||snap()
+ const [includeProse,IncludeProse]=useState(true)
+ const current=talk&&mismatch?snap():(origin||snap())
  const selected=current.text.slice(current.a,current.b)
  const book=useMemo(()=>review&&scope==='全书'?w.chapters.filter(c=>(c.id===chapter.id?text:c.content)?.trim()).map(c=>c.title+'\n'+(c.id===chapter.id?text:c.content)).filter(x=>x.trim()):[],[w,review,scope,chapter.id,text])
- const source=review&&scope==='全书'?book.join('\n\n'):review&&scope==='当前章'?text:mode==='续写'?current.text.slice(Math.max(0,current.b-1800),current.b):selected
+ const proseKind=working?'当前草稿':'当前章正文'
+ const sourceLabel=talk?(!includeProse?'未附正文':selected?'已选正文':proseKind):(review?scope:mode==='续写'?'光标前文':'已选正文')
+ const source=talk?(includeProse?(selected||text):''):review&&scope==='全书'?book.join('\n\n'):review&&scope==='当前章'?text:mode==='续写'?current.text.slice(Math.max(0,current.b-1800),current.b):selected
  const material={
  人物:w.characters.filter(x=>(d.characters||chapter.characterIds||[]).includes(x.id)).map(x=>x.name+' '+x.notes).join('\n'),
  灵感:w.inspirations.filter(x=>(d.linked||chapter.linkedInspirationIds||[]).includes(x.id)).map(x=>x.title+' '+x.text).join('\n'),
  设定:[w.highConcept?.statement,d.summary,...w.lore.filter(x=>chapter.regionId&&x.regionId===chapter.regionId).map(x=>x.content)].filter(Boolean).join('\n'),
  时间:[d.timeLabel,chapter.worldAt].filter(x=>x!=null).join(' '),
  前后文:current.text.slice(Math.max(0,current.a-400),current.a)+'〔选区〕'+current.text.slice(current.b,current.b+400)}
- const invalid=mismatch?'文稿已变化，请重新取文':editing&&!selected?'请选中正文':review&&!source.trim()?'请先选择审稿内容':review&&!rules.length?'至少选择一项规则':talk&&!note.trim()?'请输入问题':mode==='续写'&&!source&&!note?'请填写开篇方向':''
+ const invalid=mismatch&&!talk?'文稿已变化，请重新取文':editing&&!selected?'请选中正文':review&&!source.trim()?'请先选择审稿内容':review&&!rules.length?'至少选择一项规则':talk&&!note.trim()?'请输入问题':mode==='续写'&&!source&&!note?'请填写开篇方向':''
  function capture(x=snap()){
   if(busy)return
   Pending(null);O(x);R('');P([]);A('');B('就绪');Ignore([]);Fix(null);Usage('')
@@ -200,10 +204,10 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
  const [method,Method]=useState(()=>{try{return localStorage.getItem('loom-edit-method')||''}catch{return ''}})
  useEffect(()=>{const changed=e=>Method(e.detail);window.addEventListener('loom-edit-method',changed);return()=>window.removeEventListener('loom-edit-method',changed)},[])
  const instruction=review?'按以下维度审稿：'+rules.join('、')+'。最多列出 12 个最重要的问题，逐条独立成段，每条格式为「原文短语」｜问题｜修改建议。只报有证据的问题，不要改写全文。保护有意数量、口癖、叙述者认知差异。':talk?'和作者讨论，接续已有对话。':editing?'只输出替换选段的小说正文。':'只输出光标以后的新增正文，不重复前文。'
- const prompt=[styles[preset],instruction,editing?loomEditMethods.find(([k])=>k===method)?.[1]:'','保留视角和人物口吻，避免用抽象感悟复述动作。',talk?history.slice(-3).map(x=>'作者：'+x.q+'\n编辑：'+x.a).join('\n'):'',transfer?'上位编辑交接：'+transfer:'',note?'作者要求：'+note:'',excerpts,source?'引用原文：\n'+source:''].filter(Boolean).join('\n\n')
+ const prompt=[styles[preset],instruction,editing?loomEditMethods.find(([k])=>k===method)?.[1]:'','保留视角和人物口吻，避免用抽象感悟复述动作。',talk?history.slice(-3).map(x=>'作者：'+x.q+'\n编辑：'+x.a).join('\n'):'',transfer?'上位编辑交接：'+transfer:'',note?'作者要求：'+note:'',excerpts,source?(talk?sourceLabel+'《'+(d.title||chapter.title||'未命名章节')+'》：\n':'引用原文：\n')+source:''].filter(Boolean).join('\n\n')
  const checks=useMemo(()=>review&&scope==='当前章'?localChapterChecks(w,{...chapter,content:text},app.analysis):[],[review,scope,w,chapter,text,app.analysis])
  const jobs=useMemo(()=>{
-  if(!review)return prompt.length<=24000?[prompt]:[]
+  if(!review)return !localBudget||prompt.length<=24000?[prompt]:[]
   const head=prompt.slice(0,prompt.length-source.length)
   if(head.length>9000)return []
   const queue=[]
@@ -215,16 +219,16 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
    }
   }
   return queue
- },[review,prompt,scope,source])
+ },[review,prompt,scope,source,book,localBudget])
  async function send(resume=false){
   const retry=resume===true&&pending&&pending.prompt===prompt
   const queue=retry?jobs.slice(pending.index):jobs
   if(retry&&pending.tail)queue[0]+='\n\n上次输出因中断停在下文末尾，请只补充余下内容，不要重复：\n'+pending.tail
-  if(queue.some(p=>p.length>24000)){B('续接后输入超长，请缩小范围');return}
+  if(localBudget&&queue.some(p=>p.length>24000)){B('续接后输入超长，请缩小范围');return}
   if(testing||busy||invalid||controller.current||fix)return
   if(!queue.length){B('发送内容过长，请缩小选区或减少引用资料');return}
   if(!connected){B('请重新选择模型');return}
-  if((retry||remote||queue.length>1)&&!window.confirm('向 '+(connected.url||connected.label)+' 发送 '+queue.reduce((n,x)=>n+x.length,0)+' 字，共 '+queue.length+' 次请求，可能消耗额度。继续？'))return
+  if((retry||remote||queue.length>1)&&!window.confirm('向 '+(connected.url||connected.label)+' 发送 '+queue.reduce((n,x)=>n+x.length,0)+' 字，共 '+queue.length+' 次请求。'+(talk&&source?'本次附带《'+(d.title||chapter.title||'未命名章节')+'》'+sourceLabel+' '+source.length+' 字。':'')+'可能消耗额度。继续？'))return
   Usage('');Ignore([]);Fix(null)
   let inputTokens=0,outputTokens=0,reported=0
   const ac=new AbortController();controller.current=ac;let used=models[model]
@@ -246,7 +250,7 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
 
    }
    Pending(null)
-   Usage(reported===queue.length?'输入 '+inputTokens+' · 输出 '+outputTokens+' Token':'约 '+Math.ceil(queue.reduce((n,x)=>n+x.length,0)*1.2)+' 输入 / '+Math.ceil((all.length-(retry?result.length:0))*1.2)+' 输出 Token（按字数估算，不含推理）')
+   Usage(!localBudget?'':reported===queue.length?'输入 '+inputTokens+' · 输出 '+outputTokens+' Token':'约 '+Math.ceil(queue.reduce((n,x)=>n+x.length,0)*1.2)+' 输入 / '+Math.ceil((all.length-(retry?result.length:0))*1.2)+' 输出 Token（按字数估算，不含推理）')
    if(talk){H(h=>[...h,{q:note,a:all}].slice(-10));N('')}
    addRecord({...snapshot(),origin:current,actual:used,model:used,result:all,parts:[],kind:'生成结果'});B('已完成')
   }catch(e){if(all.trim())Pending({index,tail:fragment.slice(-800),prompt});if(all.trim())addRecord({...snapshot(),origin:current,actual:used,model:used,result:all,parts:[],kind:'未完成'});else {R(result);P(parts);A(actual)}B(ac.signal.aborted?'已停止，保留已有内容':/context length|context.window|上下文长度|输入太长/i.test(e.message)?'输入超出上下文，请缩小原文或减少引用':/quota|429|余额不足/i.test(e.message)?'额度不足或限流，请检查余额或稍后重试':e.message==='fetch failed'?'服务未连接，请检查本地模型或换端':e.message)}
@@ -319,13 +323,14 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
   review&&h('div',null,row(...['选段','当前章','全书'].map(x=>button(x,()=>{if(x===scope)return;saveDraft(snapshot());S(x);capture()},busy||!!fix,false,x===scope))),h('details',null,h('summary',null,'审稿规则 · '+rules.length+' 项'),tags.map(x=>h('label',{key:x,style:{display:'block'}},h('input',{type:'checkbox',checked:rules.includes(x),onChange:e=>F(e.target.checked?[...rules,x]:rules.filter(v=>v!==x))}),x)))),
  review&&scope!=='全书'&&source&&h(StoryLocalAudit,{current:text,snapshot:{text:current.text,selection:current},scope:scope==='选段'?'选区':'正文',btn:button,checks,locate:(a,b)=>{field.current.focus();field.current.setSelectionRange(a,b)}}),
  review&&scope==='当前章'&&h('details',null,h('summary',null,'高级 · 整章校核与批量修订'),h('small',null,working||text!==chapter.content?'请先保存正文并返回正文模式。':'对照时间线、人物与世界设定。默认不写回正文。'),button('打开批量修订',()=>app.openModal('review',{chapterId:chapter.id}),busy||working||text!==chapter.content)),
- h('div',{className:'loom-line'},h('small',null,(review?scope:mode==='续写'?'光标前文':'已选正文')+' · '+source.length+' 字'),button('引用资料'+(refs.length?' · '+refs.length:''),()=>Panel('引用资料'))),
+ h('div',{className:'loom-line'},h('small',null,sourceLabel+' · '+source.length+' 字'),button('引用资料'+(refs.length?' · '+refs.length:''),()=>Panel('引用资料'))),
  source?h('blockquote',null,source.length>800?source.slice(0,800)+'…':source):null,
  panel==='引用资料'&&h(Modal,{title:'引用资料与发送预览',onClose:()=>Panel(''),footer:h(Btn,{onClick:()=>Panel('')},'完成')},
- h('div',{className:'v-guide'},row(button('重新取文',()=>capture(),busy),!review&&mode!=='续写'&&source?button('移除选段',()=>capture({...current,a:current.b}),busy):null),
+ h('div',{className:'v-guide'},row(button('重新取文',()=>capture(),busy),editing&&selected?button('移除选段',()=>capture({...current,a:current.b}),busy):null),
+ talk&&h('label',null,h('input',{type:'checkbox',checked:includeProse,disabled:busy,onChange:e=>IncludeProse(e.target.checked)}),'讨论附带原文（有选段用选段，无选段用当前章编辑稿）'),
  ...Object.keys(material).map(k=>h('label',{key:k},h('input',{type:'checkbox',checked:refs.includes(k),disabled:busy||!material[k],onChange:e=>J(e.target.checked?[...refs,k]:refs.filter(x=>x!==k))}),k+'　'+(material[k]?.length||0)+' 字')),
  h('pre',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},prompt))),
- !busy&&!result&&!history.length&&h('div',{className:'v-answer'},h('b',null,{讨论:'想聊聊哪一段？',改写:selected?'输入要求，试试改写':'在正文中选一段，试试改写',续写:'从光标处继续故事',审稿:'可直接审稿，补充要求选填'}[mode])),
+ !busy&&!result&&!history.length&&h('div',{className:'v-answer'},h('b',null,{讨论:'想聊聊这章的什么？',改写:selected?'输入要求，试试改写':'在正文中选一段，试试改写',续写:'从光标处继续故事',审稿:'可直接审稿，补充要求选填'}[mode])),
 
  talk&&history.map((x,i)=>h('div',{key:i},h('strong',null,x.q),i===history.length-1&&x.a===result?null:h('pre',null,x.a))),
  result&&h('article',{className:'v-answer'},h('small',null,actual+' · '+result.length+' 字'),
@@ -334,9 +339,9 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
  h('div',{className:'ink-compose'},
  result&&!busy&&!fix&&h('div',null,actions,row(pending?.prompt===prompt&&button('继续生成',()=>send(true),!!invalid),button('交给下一位',()=>{const t=result;startNew('讨论');V(t);N('接着上份结果提出修改建议');B('请选择接手模型并确认发送')}),button('放弃',()=>capture()))),
  undo&&button('撤回此次应用',()=>{write(undo.before);if(review&&undo.index!=null){O({...current,text:undo.before});Ignore(ignored.filter(i=>i!==undo.index))}U(null);B('已撤回')},busy||text!==undo.next||working!==undo.working),
- h('div',{className:'loom-line'},h('small',null,busy?result.length+' 字':usage||('预计 '+jobs.length+' 次 · '+jobs.reduce((n,x)=>n+x.length,0)+' 字')),connected?.kind==='codex'?h('small',null,'CLI 控制'):button('Token · '+(info.limit||'自动'),()=>app.openModal('budget'),busy)),
+ h('div',{className:'loom-line'},h('small',null,busy?result.length+' 字':(localBudget?usage:'')||('预计 '+jobs.length+' 次 · '+jobs.reduce((n,x)=>n+x.length,0)+' 字')),localBudget?button('本地输出 · '+(info.limit||'自动'),()=>app.openModal('budget'),busy):null),
  h('textarea',{'aria-label':'创作要求',rows:2,disabled:busy,placeholder:{讨论:'想讨论什么？',改写:'改写要求（可选）',续写:'接下来发生什么？（可选）',审稿:'补充审稿要求（可选）'}[mode],value:note,onChange:e=>N(e.target.value),onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}),
- h('div',{className:'ink-compose-actions'},h('small',{role:'status'},diskError?'历史写入失败，请保存草稿':loss?'任务未能缓存':busy?state+' · '+secs+' 秒':mismatch?invalid:state==='就绪'&&invalid?invalid:state),busy?button('停止生成',()=>controller.current?.abort()):button(result&&!talk?(review?'重新审稿':'换一版'):titles[mode],()=>send(),testing||!!invalid||!!fix,true))))
+ h('div',{className:'ink-compose-actions'},h('small',{role:'status'},diskError?'历史写入失败，请保存草稿':loss?'任务未能缓存':busy?state+' · '+secs+' 秒':mismatch&&!talk?invalid:state==='就绪'&&invalid?invalid:state),busy?button('停止生成',()=>controller.current?.abort()):button(result&&!talk?(review?'重新审稿':'换一版'):titles[mode],()=>send(),testing||!!invalid||!!fix,true))))
 }
 
 

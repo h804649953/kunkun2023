@@ -1061,14 +1061,14 @@ export class WorldLoomCore {
 
   /* ------------------------------- LLM helper -------------------------------- */
 
-  async callLlm({ onText, chosen, reasoningEffort, system, messages, maxTokens = 3200, temperature = 0.85, signal }) {
+  async callLlm({ onText, chosen, reasoningEffort, system, messages, temperature = 0.85, signal }) {
     const llm = this.getLlm?.()
     if (!llm || typeof llm.stream !== 'function') throw new Error('当前环境没有可用的模型服务，无法直接生成。你可以复制提示词到对话里让助手代写。')
     const selection = chosen || this.getDefaultModel?.() || {}
     const provider = selection.provider || 'deepseek-official'; const model = selection.model || 'deepseek-flash'
     let raw = ''; let finish = null;let reasonOnly=false,usage
     try {
-      const stream = llm.stream({ provider, model, system, messages, maxTokens, temperature, signal, ...(reasoningEffort?{reasoningEffort}:{}) })
+      const stream = llm.stream({ provider, model, system, messages, temperature, signal, ...(reasoningEffort?{reasoningEffort}:{}) })
       for await (const chunk of stream) {
         if (!chunk) continue
         if (chunk.type === 'text-delta') { if(signal?.aborted)throw Error('已停止');raw += chunk.text || '';onText?.(chunk.text||'',provider,model) }
@@ -1082,7 +1082,7 @@ export class WorldLoomCore {
     }
     if (finish && finish.kind === 'error') throw new Error(`模型调用失败：${finish.failure?.message || '未知错误'}`)
     if(finish?.kind==='aborted')throw Error(finish.failure?.message||'模型请求中止')
-    if(['max-tokens','length'].includes(finish?.kind))throw Error(model+' · '+(raw.trim()?'达到单次输出上限，已返回部分正文':reasonOnly?'推理用尽本次额度，未生成正文，可试快速模式':'达到单次输出上限，未收到正文')+'。可调整 Token 上限或缩短任务')
+    if(['max-tokens','length'].includes(finish?.kind))throw Error(model+' · 服务端提前结束回复，'+(raw.trim()?'仅收到部分正文':'未收到正文'))
     if (!raw.trim()) throw Error(model+' · '+(reasonOnly?'仅收到推理，没有正文，请尝试快速模式':'未收到文字 · '+(finish?.kind||'流已断开')+'，请在共创助手检查连接'))
     return { raw, provider, model, usage }
   }
