@@ -81,15 +81,18 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
  const remote=!!connected&&!localBudget
  if(!models[model])models[model]=info.choices.length?'请重新选择模型':'读取中…'
  const latest=useRef(model);latest.current=model
+ const checkController=useRef(null)
+ useEffect(()=>()=>checkController.current?.abort(),[])
  async function check(){
-  if(testing||busy)return
+  if(testing){checkController.current?.abort();return}
+  if(busy)return
   if(!connected)return Health('请先在模型与连接中重新选择模型')
-  if(!model.startsWith('gguf:')&&model!=='qwen'&&!window.confirm('只发送测试短句，不含作品。可能使用当前模型额度，继续？'))return
-  Test(true);Health('')
-  try{const x=await api('model.check',{model,depth})
-   if(latest.current===model)Health('已收到「'+x.reply+'」 · '+(x.ms/1000).toFixed(1)+' 秒')
-  }catch(e){if(latest.current===model)Health(e.message==='fetch failed'?'本地服务未启动，请选本机 GGUF 文件。':e.message)}
-  finally{Test(false)}
+  if(connected.kind!=='api'&&!model.startsWith('gguf:')&&model!=='qwen'&&!window.confirm('只发送测试短句，不含作品。可能使用当前模型额度，继续？'))return
+  const c=new AbortController();checkController.current=c;Test(true);Health('')
+  try{const x=await api('model.check',{model,depth},{signal:c.signal})
+   if(latest.current===model)Health(x.probe?[x.reply,x.route,(x.ms/1000).toFixed(1)+' 秒'].filter(Boolean).join(' · '):'已收到「'+x.reply+'」 · '+(x.ms/1000).toFixed(1)+' 秒')
+  }catch(e){if(latest.current===model)Health(e.name==='AbortError'?'已取消':e.message==='fetch failed'?'本地服务未启动，请选本机 GGUF 文件。':e.message)}
+  finally{checkController.current=null;Test(false)}
  }
 
  const [origin,O]=useState(init.origin||null),[note,N]=useState(init.note||''),[result,R]=useState(init.result||''),[undo,U]=useState(null),[history,H]=useState(init.history||[])
@@ -309,7 +312,7 @@ function InkAssistant({chapter,field,text,write,store,w,d,working,takeSelection,
  h('div',{className:'loom-line'},button('＋ 新建'+mode,()=>startNew(),busy),button('历史记录',()=>Panel('历史记录'),busy)),
  panel==='历史记录'&&h(LoomWritingHistory,{mode,entries,onClose:()=>Panel(''),restore:reopen,append:x=>{N(v=>[v,x.result||x.note||x.transfer].filter(Boolean).join('\n'));Panel('')}}),
  h('div',{className:'ink-assistant-scroll',ref:scroll},
- h('div',{className:'loom-line'},h('button',{className:'loom-check',onClick:check,disabled:busy||testing,title:health||'发送一条固定短句，不带作品'},testing?'检查中…':health?.startsWith('已收到')?'● 已连接 · 复测':health?'连接失败 · 重试':'检查连接'),button('模型与分工',()=>Panel('模型与分工'),busy)),
+ h('div',{className:'loom-line'},h('button',{className:'loom-check',onClick:check,disabled:busy,title:health||(connected?.kind==='api'?'最多等 8 秒读取模型列表；不生成文字、不带作品':'发送一条固定短句，不带作品')},testing?'取消检测':/^(已收到|连接成功)/.test(health)?'● 已连接 · 复测':health?'重新检测':'检查连接'),button('模型与分工',()=>Panel('模型与分工'),busy)),
  health&&h('small',{className:'loom-health',role:'status'},health),
  panel==='模型与分工'&&h(Modal,{title:'模型与分工',size:'sm',onClose:()=>Panel('')},
  h('div',{className:'v-guide'},h('b',null,models[model]),h('small',null,model.startsWith('gguf:')?info.base+' / '+model.slice(5)+(info.runner?' · 按需加载':' · 缺少推理程序'):connected?.url?connected.url+' · '+connected.model: model==='qwen'?'本地 OpenAI 兼容服务，模型由环境变量指定。':connected?.kind==='codex'?'Codex CLI · low / medium / high':'DSH 直接调用 · off / low / high'),

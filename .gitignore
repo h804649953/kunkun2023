@@ -6,3 +6,6 @@ model-connections.json
 worlds.json*
 history.json
 .dsh*/
+
+.loom-credentials/
+*.dpapi

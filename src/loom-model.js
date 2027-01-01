@@ -4,6 +4,7 @@ import os from 'node:os'
 import {spawn} from 'node:child_process'
 import {external} from './studio.js'
 import {settings,profiles,complete} from './connections.js'
+import {credentialMode} from './credentials.js'
 function local(core){
  const c=settings(core)
  return {base:c.dir||process.env.LOOM_GGUF_DIR||'',exe:process.env.LOOM_LLAMA_CLI||c.runner||'',layers:c.layers??Number(process.env.LOOM_GPU_LAYERS||0),context:c.context||12288}
@@ -32,7 +33,7 @@ export function directory(core){
  const current=core.getDefaultModel?.()
  const choices=[{id:'default',label:'DSH · '+(current?.model||'宿主默认')},...localInfo.choices,...list]
  if(process.env.LOOM_QWEN_URL)choices.push({id:'qwen',label:'本机服务 · 环境变量'})
- return {...localInfo,limit:cfg.limit||0,choices:choices.map(x=>({...x,localOutputBudget:localBudget(x.id,x.kind)})),profiles:list,host:!!core.getLlm?.()?.stream}
+ return {...localInfo,credentialMode:credentialMode(),limit:cfg.limit||0,choices:choices.map(x=>({...x,localOutputBudget:localBudget(x.id,x.kind)})),profiles:list,host:!!core.getLlm?.()?.stream}
 }
 let locked=false
 async function generate(core,args,emit,signal){

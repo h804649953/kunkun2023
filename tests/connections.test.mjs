@@ -6,17 +6,18 @@ import path from 'node:path'
 import {configure,settings} from '../src/connections.js'
 import {directory,routeModel} from '../src/loom-model.js'
 function fixture(t){
+ const old=[process.env.HTTPS_PROXY,process.env.NO_PROXY];process.env.HTTPS_PROXY='http://127.0.0.1:1';process.env.NO_PROXY='fixture.invalid,changed.invalid';t.after(()=>{['HTTPS_PROXY','NO_PROXY'].forEach((k,i)=>old[i]===undefined?delete process.env[k]:process.env[k]=old[i])})
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'织境 test-'))
  t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}))
  return {dataDir}
 }
-const profile={kind:'api',model:'example',url:'https://example.org/v1',key:'test-only-secret'}
+const profile={kind:'api',model:'example',url:'https://fixture.invalid/v1',key:'test-only-secret'}
 const request={messages:[{role:'user',content:'测试'}]}
-test('session key stays private, host changes require re-entry, restart does not fall back',async t=>{
+test('key stays private, host changes require re-entry, Windows restart retains the same endpoint only',async t=>{
  const c=fixture(t),{id}=await configure(c,'model.save',profile)
  assert.ok(!JSON.stringify([settings(c),directory(c)]).includes(profile.key))
- await assert.rejects(configure(c,'model.save',{...profile,id,key:'',url:'https://example.net'}),/密钥/)
- await assert.rejects(routeModel({...c},{model:id}).callLlm(request),/密钥/)
+ await assert.rejects(configure(c,'model.save',{...profile,id,key:'',url:'https://changed.invalid'}),/密钥/)
+ assert.equal(directory({...c}).profiles.find(p=>p.id===id).hasKey,process.platform==='win32')
  await configure(c,'model.remove',{id})
  assert.throws(()=>routeModel(c,{model:id}),/未知模型/)
 })
@@ -40,7 +41,7 @@ test('API stream and JSON, auth, empty responses and no provider error body leak
 })
 test('reject insecure cloud, arbitrary variable reads and remote HTTP',async t=>{
  const c=fixture(t)
- for(const input of [{url:'http://example.org'},{env:'PATH'},{kind:'local',url:'http://example.org'},{url:'https://a:b@example.org'}])
+ for(const input of [{url:'http://fixture.invalid'},{env:'PATH'},{kind:'local',url:'http://fixture.invalid'},{url:'https://a:b@fixture.invalid'}])
   await assert.rejects(configure(c,'model.save',{...profile,...input}))
 })
 test('local files in Unicode paths, ignore projectors, preserve models',async t=>{

@@ -8,6 +8,9 @@ import {routeModel,directory} from '../src/loom-model.js'
 import {WorldLoomCore} from '../src/core.js'
 
 test('Desk routes: remote service defaults; local controls remain isolated',async t=>{
+ const previousProxy=process.env.HTTPS_PROXY,previousNoProxy=process.env.NO_PROXY
+ process.env.HTTPS_PROXY='http://127.0.0.1:1';process.env.NO_PROXY='model.invalid'
+ t.after(()=>{for(const [k,v] of [['HTTPS_PROXY',previousProxy],['NO_PROXY',previousNoProxy]])if(v===undefined)delete process.env[k];else process.env[k]=v})
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'loom-output-fixture-'))
  t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}))
  const writes=[],hostCalls=[]

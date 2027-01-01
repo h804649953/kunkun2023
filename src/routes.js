@@ -1,4 +1,4 @@
-import {configure} from './connections.js'
+import {checkRemote,configure} from './connections.js'
 import {forecastHistory} from './forecast-history.js'
 import {directory,routeModel} from './loom-model.js'
 import {picture} from './studio.js'
@@ -67,13 +67,14 @@ export function createApiHandler(core) {
         const origin=req.headers.origin
         if(origin&&new URL(origin).host!==req.headers.host)throw Error('禁止跨站管理连接')
         if(!req.headers['content-type']?.startsWith('application/json'))throw Error('请使用插件界面')
-        if(['model.limit','model.save','model.remove','model.gguf','model.list'].includes(action)){
+        if(['model.limit','model.save','model.remove','model.clearKey','model.gguf','model.list'].includes(action)){
           if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))throw Error('请在 DSH 本机管理连接')
           return sendJson(res,200,{ok:true,...await configure(core,action,args,ac.signal)})
         }
       }
       if(action==='model.catalog')return sendJson(res,200,{ok:true,...directory(core)})
       if(action==='model.check'){
+        if(args.verifyGeneration!==true){const checked=await checkRemote(core,args.model,ac.signal);if(checked)return sendJson(res,200,{ok:true,...checked})}
         const started=Date.now()
         const timer=setTimeout(()=>ac.abort(),90000)
         try{

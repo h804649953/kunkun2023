@@ -3,7 +3,8 @@ function loomChoices(data){
 }
 function LoomConnections({onClose}){
  const [data,set]=useState({profiles:[],choices:[]}),[draft,edit]=useState(null),[msg,status]=useState(''),[busy,wait]=useState(false),[ids,options]=useState([])
- const [active,select]=useState(loomEngine()?.model||'default')
+ const [active,select]=useState(loomEngine()?.model||'default'),probe=useRef(null)
+ useEffect(()=>()=>probe.current?.abort(),[])
  const row={display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}
  const card={display:'grid',gap:12,padding:16,background:'var(--wl-bg, #f7f8f4)',borderRadius:12}
  const btn=(label,fn,primary=false)=>h(Btn,{onClick:fn,disabled:busy,variant:primary?"primary":"default"},label)
@@ -26,19 +27,21 @@ function LoomConnections({onClose}){
   const d=await reload();edit(null)
   const id=d.choices.some(x=>x.id===active)?active:'default'
   pick(id,d)
-  return r.id?'连接已保存，请点击「试生成」验证后选用。':'已刷新目录，发现 '+d.choices.filter(x=>x.name).length+' 个写作模型。'
+  return r.id?'连接已保存。先检查连接（不生成文字），需要时再试生成。':'已刷新目录，发现 '+d.choices.filter(x=>x.name).length+' 个写作模型。'
  })}
  function remove(p){
   if(!confirm('移除连接「'+p.label+'」？模型文件和作品都会保留。'))return
   run(async()=>{await api('model.remove',{id:p.id});const d=await reload();pick(active===p.id?'default':active,d);return '已移除连接'})
  }
+ function check(p){const c=new AbortController();probe.current=c;run(async()=>{try{const r=await api('model.check',{model:p.id},{signal:c.signal});return [r.reply,r.route,(r.ms/1000).toFixed(1)+' 秒'].filter(Boolean).join(' · ')}finally{probe.current=null}})}
+ function forget(p){if(!confirm('清除本机保存的此连接密钥？模型配置保留，之后可重新填写。'))return;run(async()=>{await api('model.clearKey',{id:p.id});const d=await reload();pick(active,d);return '已清除本机密钥'})}
  function test(p){
   if(!confirm('向 '+(p.url||p.label)+' 发送一条测试短句，不含作品，可能消耗额度。'))return
-  run(async()=>{const r=await api('model.check',{model:p.id});return '已连接 · '+r.model+' · '+r.ms+' ms · '+r.reply})
+  run(async()=>{const r=await api('model.check',{model:p.id,verifyGeneration:true});return '已连接 · '+r.model+' · '+r.ms+' ms · '+r.reply})
  }
  const link=(url,text)=>h('a',{href:url,target:'_blank',rel:'noreferrer'},text)
  const kinds={api:'云端 API',ollama:'Ollama',local:'本地服务',gguf:'GGUF 目录',codex:'Codex CLI'}
- const footer=h('div',{style:{...row,width:'100%'}},h('span',{role:'status',style:{flex:1,overflowWrap:'anywhere'}},msg),draft&&btn('返回',()=>{edit(null);status('')}),btn(draft?'保存配置':'完成',draft?save:onClose,true))
+ const footer=h('div',{style:{...row,width:'100%'}},h('span',{role:'status',style:{flex:1,overflowWrap:'anywhere'}},msg),busy&&probe.current&&h(Btn,{onClick:()=>probe.current?.abort()},'取消检测'),draft&&btn('返回',()=>{edit(null);status('')}),btn(draft?'保存配置':'完成',draft?save:onClose,true))
  return h(Modal,{title:'模型与连接',size:'md',footer,onClose},
  draft?h('div',{style:card},h('b',null,kinds[draft.kind]),
  draft.kind==='gguf'?h(React.Fragment,null,
@@ -47,9 +50,12 @@ function LoomConnections({onClose}){
  h(React.Fragment,null,field('label','连接名称（选填）'),
  draft.kind==='codex'?h('p',null,'使用本机已安装并登录的 Codex CLI，调用时会消耗账号额度。'):
  h(React.Fragment,null,field('url','基础地址 · 不含 /chat/completions','url','https://api.deepseek.com'),
- field('key',draft.hasKey?'更换密钥（留空保留，变更地址需重填）':'API 密钥 · 仅保留到 DSH 进程退出','password'),
+ field('key',draft.hasKey?'更换密钥（留空保留，变更地址需重填）':'API 密钥','password'),
+ h('small',null,(draft.credentialMode||data.credentialMode)==='session-only'?'此系统尚不支持本地加密保存，当前会话内使用。':'Windows 使用当前用户加密保护密钥，重启保留；不会导出密钥。'),
+ draft.kind==='api'&&h('label',{style:{display:'grid',gap:5}},'API 网络连接',h('select',{className:'wl-select',disabled:busy,value:draft.proxyMode||'auto',onChange:e=>patch({proxyMode:e.target.value,proxyAddress:e.target.value==='manual'?draft.proxyAddress||'':''})},h('option',{value:'auto'},'自动（环境变量 / Windows 系统代理）'),h('option',{value:'direct'},'直连（也适用于 TUN 模式）'),h('option',{value:'manual'},'指定本机 HTTP/HTTPS 代理'))),
+ draft.kind==='api'&&draft.proxyMode==='manual'&&field('proxyAddress','本机 HTTP/HTTPS 代理端口 · 无认证','url','http://127.0.0.1:7897'),
  h('details',null,h('summary',null,'使用本机环境变量'),field('env','密钥变量名','text','LOOM_API_KEY_WRITING'),h('small',null,'请同时设置同名加 _URL 的环境变量，值为完整基础地址。密钥栏留空，重启 DSH 生效。')),
- h('div',{style:row},btn('获取模型列表',()=>run(async()=>{const x=await api('model.list',draft);options(x.models);return x.models.length?'请选择模型或手填 ID':'未发现模型'})),
+ h('div',{style:row},btn('获取模型列表',()=>run(async()=>{const c=new AbortController();probe.current=c;try{const x=await api('model.list',draft,{signal:c.signal});options(x.models);return (x.models.length?'请选择或手填模型 ID':'未发现模型')+(x.route?' · '+x.route:'')}finally{probe.current=null}})),
  ids.length>0&&h('select',{className:'wl-select',value:draft.model||'',onChange:e=>patch({model:e.target.value})},h('option',{value:''},'选择模型'),ids.map(id=>h('option',{key:id,value:id},id)))),
  field('model','模型 ID（必填）'),h('label',null,h('input',{type:'checkbox',checked:draft.stream!==false,onChange:e=>patch({stream:e.target.checked})}),' 流式输出 · 推理由服务端控制')))):
  h('div',{style:{display:'grid',gap:14}},
@@ -61,8 +67,8 @@ function LoomConnections({onClose}){
  data.warning&&h('small',null,data.warning),
  !data.host&&h('small',null,'暂未检测到宿主模型服务，可添加其他连接。'),
  data.choices.map(p=>h('div',{key:p.id,style:card},h('b',{style:{overflowWrap:'anywhere'}},active===p.id?'✓ 当前 · ':'',p.label),
- h('small',{style:{overflowWrap:'anywhere'}},p.url?p.url+' · '+p.model+(p.kind==='api'&&!p.hasKey?' · 请补充密钥':''):p.name?p.name+(data.runner?'':' · 缺少推理程序'):p.id==='default'?'跟随 DSH 当前选择':kinds[p.kind]),
- h('div',{style:row},btn('试生成',()=>test(p)),active!==p.id&&btn('设为默认',()=>pick(p.id),true),p.kind&&btn('编辑',()=>start(p)),p.kind&&btn('移除',()=>remove(p))))),
+ h('small',{style:{overflowWrap:'anywhere'}},p.url?p.url+' · '+p.model+(p.kind==='api'&&!p.hasKey?' · 请补充密钥':p.hasKey&&p.credentialMode==='windows-dpapi'?' · 密钥已保存在 Windows':''):p.name?p.name+(data.runner?'':' · 缺少推理程序'):p.id==='default'?'跟随 DSH 当前选择':kinds[p.kind]),
+ h('div',{style:row},p.kind==='api'&&btn('检查连接',()=>check(p)),btn('试生成',()=>test(p)),p.hasKey&&p.credentialMode!=='environment'&&btn('清除密钥',()=>forget(p)),active!==p.id&&btn('设为默认',()=>pick(p.id),true),p.kind&&btn('编辑',()=>start(p)),p.kind&&btn('移除',()=>remove(p))))),
  h('small',null,'默认模型保存在当前浏览器。各任务可在共创助手的「模型与分工」单独指定。'),
  h(LoomHistoryTransfer,{run,btn})))
 }

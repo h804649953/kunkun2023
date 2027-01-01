@@ -34,5 +34,5 @@ for(const item of JSON.parse(fs.readFileSync(path.join(root,icons,'manifest.json
  if(!/^[a-zA-Z0-9._-]+\.svg$/.test(file))throw Error('Unexpected icon name '+file)
  copy(icons+file)
 }
-if(!runtime)fs.writeFileSync(path.join(output,'.gitignore'),'node_modules/\n.env*\n*.log\n*.gguf\nmodel-connections.json\nworlds.json*\nhistory.json\n.dsh*/\n')
+if(!runtime)fs.writeFileSync(path.join(output,'.gitignore'),'node_modules/\n.env*\n*.log\n*.gguf\nmodel-connections.json\n.loom-credentials/\n*.dpapi\nworlds.json*\nhistory.json\n.dsh*/\n')
 console.log(output)
